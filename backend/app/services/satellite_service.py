@@ -1,5 +1,4 @@
 from typing import Dict, Any
-from datetime import datetime, timezone
 
 class SatelliteService:
     """Sentinel-2 Copernicus Data Space Ecosystem adapter."""
@@ -22,8 +21,8 @@ class SatelliteService:
                 "API credentials. Field boundaries are projected on high-resolution base maps without "
                 "fabricated NDVI layers."
             ),
-            "lastPassEstimated": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-            "cloudCoverPct": 12.0
+            "lastPassEstimated": None,
+            "cloudCoverPct": None,
         }
 
 satellite_service = SatelliteService()

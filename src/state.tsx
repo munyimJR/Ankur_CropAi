@@ -21,7 +21,11 @@ import {
   type LoginInput,
   type RegisterInput,
 } from "./services/auth.service";
-import type { Farm, Lang, Profile } from "./services/types";
+import { describeError } from "./lib/errors";
+import type { Farm, Lang, LocalizedText, Profile } from "./services/types";
+
+/** Result of a sign-in or registration attempt, with a bilingual message on failure. */
+export type AuthResult = { ok: true } | { ok: false; error: LocalizedText };
 
 function useStore() {
   const [lang, setLangValue] = useState<Lang>(() =>
@@ -78,27 +82,27 @@ function useStore() {
 
   const farm = farms.find((f) => f.id === selected) ?? farms[0];
 
-  const handleLogin = async (input: LoginInput) => {
+  const handleLogin = async (input: LoginInput): Promise<AuthResult> => {
     try {
       const u = await loginUser(input);
       setUser(u);
       setProfile(u.profile);
       await reload();
-      return true;
-    } catch {
-      return false;
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: describeError(err, "login") };
     }
   };
 
-  const handleRegister = async (input: RegisterInput) => {
+  const handleRegister = async (input: RegisterInput): Promise<AuthResult> => {
     try {
       const u = await registerUser(input);
       setUser(u);
       setProfile(u.profile);
       await reload();
-      return true;
-    } catch {
-      return false;
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: describeError(err, "register") };
     }
   };
 
@@ -146,7 +150,10 @@ function useStore() {
     profile,
     updateProfile: (p: Profile) => {
       if (user) {
-        updateCurrentUserProfile(p).catch(() => {});
+        updateCurrentUserProfile(p).catch((err) => {
+          const msg = describeError(err);
+          setNotice(lang === "bn" ? msg.bn : msg.en);
+        });
       }
       if (!saveProfile(p)) return false;
       setProfile(p);

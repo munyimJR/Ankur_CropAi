@@ -1,26 +1,57 @@
-import os
+import logging
+import secrets
 from pathlib import Path
-from typing import List
+from typing import List, Optional
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
+
+# Values that shipped in earlier versions of this repo (or are obvious placeholders).
+# They are never accepted as a signing key, because anyone could read them on GitHub.
+INSECURE_SECRET_KEYS = {
+    "",
+    "change-me",
+    "changeme",
+    "secret",
+    "agripilot_bd_production_secure_secret_key_2026_bd",
+}
+DEV_SECRET_FILE = BASE_DIR / ".dev_secret_key"
+
 
 class Settings(BaseSettings):
     BASE_DIR: Path = BASE_DIR
     PROJECT_NAME: str = "Ankur Backend API"
     PROJECT_TAGLINE: str = "Growing with you."
-    VERSION: str = "1.0.0"
+    VERSION: str = "1.1.0"
     API_V1_PREFIX: str = "/api/v1"
-    
+
+    # "development" generates a local signing key on first run; "production" refuses to
+    # start without SECRET_KEY.
+    ENVIRONMENT: str = "development"
+
     # Database
-    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR}/agripilot.db")
-    
-    # Security & Auth
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "agripilot_bd_production_secure_secret_key_2026_bd")
+    DATABASE_URL: str = f"sqlite:///{BASE_DIR}/ankur.db"
+
+    # Security & auth
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
-    
-    # CORS
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+    PASSWORD_HASH_ITERATIONS: int = 600_000  # OWASP guidance for PBKDF2-HMAC-SHA256
+    PASSWORD_MIN_LENGTH: int = 8
+
+    # Optional bootstrap administrator. Both must be set; the password is never logged
+    # and never reset on restart once the account exists.
+    ADMIN_EMAIL: Optional[str] = None
+    ADMIN_PASSWORD: Optional[str] = None
+    ADMIN_NAME: str = "Ankur Administrator"
+
+    # Abuse protection (in-memory, per process)
+    RATE_LIMIT_ENABLED: bool = True
+    TRUST_PROXY_HEADERS: bool = False  # honour X-Forwarded-For when behind a trusted proxy
+
+    # CORS. Auth uses a Bearer header (no cookies), so credentials are not allowed.
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -28,27 +59,67 @@ class Settings(BaseSettings):
         "http://127.0.0.1:4173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
-        "*"
     ]
-    
-    # File Storage
+
+    # File storage
     UPLOAD_DIR: Path = BASE_DIR / "uploads"
     MAX_IMAGE_SIZE_BYTES: int = 8 * 1024 * 1024  # 8 MB
+    MAX_IMAGE_PIXELS: int = 40_000_000
     ALLOWED_IMAGE_TYPES: List[str] = ["image/jpeg", "image/png", "image/webp"]
-    
-    # ML Models
+    MAX_MODEL_UPLOAD_BYTES: int = 300 * 1024 * 1024  # 300 MB
+
+    # ML models
     MODELS_DIR: Path = BASE_DIR / "models_weights"
-    
-    # Weather & External Cache
+    LOW_CONFIDENCE_THRESHOLD: float = 0.40
+
+    # Weather & external cache
     WEATHER_CACHE_TTL_SECONDS: int = 3600  # 1 hour
+    WEATHER_CACHE_MAX_ENTRIES: int = 512
     OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1"
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
-        extra="ignore"
+        extra="ignore",
     )
 
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production"
+
+
+def _resolve_secret_key(current: Settings) -> str:
+    key = (current.SECRET_KEY or "").strip()
+    if key and key not in INSECURE_SECRET_KEYS:
+        if len(key) < 32:
+            logger.warning("SECRET_KEY is shorter than 32 characters; use a longer random value.")
+        return key
+
+    if key in INSECURE_SECRET_KEYS and key:
+        logger.warning("SECRET_KEY is a known placeholder and is being ignored.")
+
+    if current.is_production:
+        raise RuntimeError(
+            "SECRET_KEY is required when ENVIRONMENT=production. "
+            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )
+
+    # Development: keep a stable per-machine key so local logins survive reloads.
+    try:
+        if DEV_SECRET_FILE.exists():
+            stored = DEV_SECRET_FILE.read_text(encoding="utf-8").strip()
+            if len(stored) >= 32:
+                return stored
+        generated = secrets.token_urlsafe(48)
+        DEV_SECRET_FILE.write_text(generated, encoding="utf-8")
+        logger.info("Generated a development signing key at %s (git-ignored).", DEV_SECRET_FILE.name)
+        return generated
+    except OSError:
+        logger.warning("Could not persist a development signing key; using an ephemeral one.")
+        return secrets.token_urlsafe(48)
+
+
 settings = Settings()
+settings.SECRET_KEY = _resolve_secret_key(settings)
 settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 settings.MODELS_DIR.mkdir(parents=True, exist_ok=True)

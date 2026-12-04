@@ -57,5 +57,5 @@ export function logActivity(kind: ActivityItem["kind"], text: LocalizedText) {
   ].slice(0, 25);
   writeStored(KEY, items);
   if (typeof window !== "undefined")
-    window.dispatchEvent(new Event("agripilot:activity"));
+    window.dispatchEvent(new Event("ankur:activity"));
 }

@@ -35,6 +35,7 @@ import {
 import { Brand, Demo, FarmSelect, PageHead } from "./components/common";
 import { useApp } from "./state";
 import { getServiceMode, setServiceMode } from "./services/config";
+import { useConnection } from "./services/status";
 import * as notifications from "./services/notifications.service";
 import { Landing } from "./pages/Landing";
 import { Dashboard, Fields } from "./pages/Fields";
@@ -86,6 +87,7 @@ function Shell() {
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [serviceMode, setServiceModeState] = useState(getServiceMode());
+  const connection = useConnection();
   const loc = useLocation();
   const [alertCount, setAlertCount] = useState(0);
   useEffect(() => {
@@ -131,7 +133,11 @@ function Shell() {
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-note">
-            <Demo>PHASE 1 DEMO</Demo>
+            <Demo>
+              {serviceMode === "api"
+                ? t("LIVE AI · SAMPLE FIELDS", "লাইভ AI · নমুনা জমি")
+                : t("OFFLINE DEMO", "অফলাইন ডেমো")}
+            </Demo>
             <p>
               {t(
                 "A little more clarity. A healthier tomorrow.",
@@ -173,6 +179,29 @@ function Shell() {
             <Brand />
           </div>
           <div className="topbar-actions">
+            {serviceMode === "demo" ? (
+              <span className="conn-pill demo-mode" role="status">
+                <span />
+                <em>{t("Demo mode", "ডেমো মোড")}</em>
+              </span>
+            ) : connection === "offline" ? (
+              <span
+                className="conn-pill offline"
+                role="status"
+                title={t(
+                  "The Ankur server can't be reached, so sample data is shown instead.",
+                  "অঙ্কুর সার্ভারে সংযোগ নেই, তাই নমুনা তথ্য দেখানো হচ্ছে।",
+                )}
+              >
+                <span />
+                <em>{t("Offline · sample data", "অফলাইন · নমুনা তথ্য")}</em>
+              </span>
+            ) : connection === "online" ? (
+              <span className="conn-pill" role="status">
+                <span />
+                <em>{t("Live", "লাইভ")}</em>
+              </span>
+            ) : null}
             <button
               className="language-btn"
               onClick={() => setLang(lang === "en" ? "bn" : "en")}
@@ -216,7 +245,14 @@ function Shell() {
               "বাংলাদেশের মাঠের জন্য তৈরি।",
             )}
           </span>
-          <Demo>{t("ALL INSIGHTS ARE DEMONSTRATIONS", "সব বিশ্লেষণ ডেমো")}</Demo>
+          <Demo>
+            {serviceMode === "api"
+              ? t(
+                  "Weather & crop AI are live · yield, prices & alerts are samples",
+                  "আবহাওয়া ও ফসল AI লাইভ · ফলন, দাম ও সতর্কতা নমুনা",
+                )
+              : t("ALL INSIGHTS ARE DEMONSTRATIONS", "সব বিশ্লেষণ ডেমো")}
+          </Demo>
         </footer>
       </div>
       <nav className="bottom-nav" aria-label="Mobile navigation">
@@ -410,13 +446,14 @@ function Shell() {
                 e.preventDefault();
                 setAuthLoading(true);
                 setAuthError("");
-                const ok = await login({ email: authEmail, password: authPassword });
+                const res = await login({ email: authEmail, password: authPassword });
                 setAuthLoading(false);
-                if (ok) {
+                if (res.ok) {
                   setSettings(false);
+                  setAuthPassword("");
                   notify(t("Welcome back, farmer!", "স্বাগতম!"));
                 } else {
-                  setAuthError(t("Invalid email or password", "ভুল ইমেল বা পাসওয়ার্ড"));
+                  setAuthError(t(res.error.en, res.error.bn));
                 }
               }}
             >
@@ -451,17 +488,6 @@ function Shell() {
                 <button
                   type="button"
                   className="text-button"
-                  style={{ fontSize: "12px", color: "var(--leaf)" }}
-                  onClick={() => {
-                    setAuthEmail("admin@ankur.ag");
-                    setAuthPassword("admin123456");
-                  }}
-                >
-                  ⚡ {t("Fill Admin Demo Credentials (admin@ankur.ag)", "অ্যাডমিন তথ্য পূরণ করুন")}
-                </button>
-                <button
-                  type="button"
-                  className="text-button"
                   onClick={() => {
                     setAuthTab("register");
                     setAuthError("");
@@ -479,7 +505,7 @@ function Shell() {
                 e.preventDefault();
                 setAuthLoading(true);
                 setAuthError("");
-                const ok = await register({
+                const res = await register({
                   name: authName || "Farmer",
                   email: authEmail,
                   password: authPassword,
@@ -487,11 +513,12 @@ function Shell() {
                   areaUnit: "acre",
                 });
                 setAuthLoading(false);
-                if (ok) {
+                if (res.ok) {
                   setSettings(false);
+                  setAuthPassword("");
                   notify(t("Account created successfully!", "অ্যাকাউন্ট সফলভাবে তৈরি হয়েছে!"));
                 } else {
-                  setAuthError(t("Registration failed. Email may already be in use.", "নিবন্ধন ব্যর্থ হয়েছে। ইমেলটি ইতোমধ্যে ব্যবহৃত হতে পারে।"));
+                  setAuthError(t(res.error.en, res.error.bn));
                 }
               }}
             >
@@ -515,11 +542,12 @@ function Shell() {
                 />
               </label>
               <label>
-                {t("Password (min 6 characters)", "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)")}
+                {t("Password (min 8 characters)", "পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)")}
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
+                  autoComplete="new-password"
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
                   placeholder="••••••••"

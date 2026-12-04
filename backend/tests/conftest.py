@@ -1,52 +1,89 @@
+import os
 import sys
+import tempfile
+import uuid
 from pathlib import Path
-import pytest
 
-# Ensure backend directory is in sys.path
+# --- Test environment -------------------------------------------------------------------
+# Must be set before `app` is imported: settings are read once at import time. Values are
+# forced (not setdefault) so a developer's own .env or shell can never leak into tests.
+_TEST_UPLOADS = tempfile.mkdtemp(prefix="ankur_test_uploads_")
+os.environ.update({
+    "ENVIRONMENT": "development",
+    "DATABASE_URL": "sqlite://",  # one shared in-memory database
+    "SECRET_KEY": "test-only-signing-key-0123456789-abcdefghijklmnopqrstuvwxyz",
+    "ADMIN_EMAIL": "admin@test.ankur",
+    "ADMIN_PASSWORD": "TestAdminPass!42",
+    "PASSWORD_HASH_ITERATIONS": "1000",  # fast hashing for tests only
+    "RATE_LIMIT_ENABLED": "false",
+    "UPLOAD_DIR": _TEST_UPLOADS,
+})
+
 backend_dir = Path(__file__).resolve().parent.parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
+import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
-from sqlalchemy.orm import sessionmaker  # noqa: E402
-from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.main import app  # noqa: E402
-from app.database import Base, get_db  # noqa: E402
+from app.config import settings  # noqa: E402
+from app import ratelimit  # noqa: E402
 
-TEST_DATABASE_URL = "sqlite://"
+API = "/api/v1"
+ADMIN_EMAIL = os.environ["ADMIN_EMAIL"]
+ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 
-engine = create_engine(
-    TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool
-)
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-@pytest.fixture(scope="session", autouse=True)
-def setup_db():
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
-
-@pytest.fixture
-def db_session():
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-@pytest.fixture
-def client(db_session):
-    def override_get_db():
-        try:
-            yield db_session
-        finally:
-            pass
-
-    app.dependency_overrides[get_db] = override_get_db
+@pytest.fixture(scope="session")
+def client():
+    # Entering the context runs the app lifespan: schema creation + admin/model seeding.
     with TestClient(app) as test_client:
         yield test_client
-    app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    for limiter in (ratelimit.login_limiter, ratelimit.register_limiter, ratelimit.scan_limiter, ratelimit.login_failures):
+        limiter.reset()
+    yield
+
+
+@pytest.fixture
+def upload_dir() -> Path:
+    return Path(settings.UPLOAD_DIR)
+
+
+@pytest.fixture
+def make_user(client):
+    """Factory: register a fresh farmer and return (headers, user_json)."""
+    def _make(name: str = "Test Farmer", password: str = "Farmer!Pass123"):
+        email = f"farmer_{uuid.uuid4().hex[:10]}@example.com"
+        r = client.post(f"{API}/auth/register", json={
+            "email": email, "password": password, "name": name,
+            "districtId": "bogura", "areaUnit": "acre",
+        })
+        assert r.status_code == 201, r.text
+        body = r.json()
+        return {"Authorization": f"Bearer {body['accessToken']}"}, body["user"]
+    return _make
+
+
+@pytest.fixture
+def admin_headers(client):
+    r = client.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["role"] == "admin"
+    return {"Authorization": f"Bearer {r.json()['accessToken']}"}
+
+
+@pytest.fixture
+def make_farm(client):
+    def _make(headers, name: str = "North Aman Plot", district: str = "bogura", crop: str = "rice"):
+        r = client.post(f"{API}/farms", headers=headers, json={
+            "name": name, "crop": crop, "districtId": district,
+            "areaAcres": 2.0, "plantingDate": "2026-07-15",
+        })
+        assert r.status_code == 201, r.text
+        return r.json()
+    return _make

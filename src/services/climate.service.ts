@@ -11,8 +11,9 @@ import type {
 } from "./types";
 
 /**
- * Weather & climate risk — DEMO generator (no live weather source connected).
- * FastAPI target: GET /v1/fields/{farmId}/climate → ClimateOverview
+ * Weather & climate risk. In API mode this is live Open-Meteo data via the backend; if the
+ * server is unreachable (or in Demo mode) a deterministic sample is generated and flagged
+ * `isDemo` so the UI labels it as sample data.
  */
 function conditionFor(rain: number, cloud: number): WeatherCondition {
   if (rain > 30) return "storm";
@@ -111,7 +112,11 @@ export function buildClimate(farm: Farm, now = new Date()): ClimateOverview {
 export async function getClimate(farm: Farm): Promise<ClimateOverview> {
   if (getServiceMode() === "api") {
     try {
-      return await apiFetch<ClimateOverview>(`/farms/${farm.id}/weather`);
+      // lat/lng let the server resolve fields it does not know (a guest's browser-only fields).
+      const coords = `lat=${farm.lat.toFixed(4)}&lng=${farm.lng.toFixed(4)}`;
+      return await apiFetch<ClimateOverview>(
+        `/farms/${encodeURIComponent(farm.id)}/weather?${coords}`,
+      );
     } catch {
       // Fallback gracefully to calculated climate if network is offline
     }

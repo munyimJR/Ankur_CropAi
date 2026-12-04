@@ -1,0 +1,83 @@
+"""Small in-memory sliding-window rate limiter.
+
+State is per process, so with several workers the effective limit is multiplied; run a
+single worker (the default in the Dockerfile) or put a gateway limiter in front for
+production-scale traffic.
+"""
+import time
+from collections import defaultdict, deque
+from threading import Lock
+from typing import Deque, Dict
+
+from fastapi import HTTPException, Request, status
+
+from app.config import settings
+
+
+def client_ip(request: Request) -> str:
+    if settings.TRUST_PROXY_HEADERS:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+class RateLimiter:
+    def __init__(self, limit: int, window_seconds: int, name: str = "requests"):
+        self.limit = limit
+        self.window = window_seconds
+        self.name = name
+        self._hits: Dict[str, Deque[float]] = defaultdict(deque)
+        self._lock = Lock()
+
+    def _prune(self, key: str, now: float) -> Deque[float]:
+        hits = self._hits[key]
+        while hits and now - hits[0] > self.window:
+            hits.popleft()
+        if not hits:
+            self._hits.pop(key, None)
+            return deque()
+        return hits
+
+    def check(self, key: str) -> None:
+        """Raise 429 if `key` has already used up its budget."""
+        if not settings.RATE_LIMIT_ENABLED:
+            return
+        now = time.monotonic()
+        with self._lock:
+            hits = self._prune(key, now)
+            if len(hits) >= self.limit:
+                retry_after = max(1, int(self.window - (now - hits[0])))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Too many {self.name}. Try again in {retry_after} seconds.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+    def hit(self, key: str) -> None:
+        if not settings.RATE_LIMIT_ENABLED:
+            return
+        with self._lock:
+            self._hits[key].append(time.monotonic())
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+    def __call__(self, request: Request) -> None:
+        """FastAPI dependency: count every call from this client IP."""
+        key = client_ip(request)
+        self.check(key)
+        self.hit(key)
+
+
+# Per-IP limits used as route dependencies
+login_limiter = RateLimiter(30, 300, "login attempts")
+register_limiter = RateLimiter(10, 3600, "registrations")
+scan_limiter = RateLimiter(30, 60, "scan requests")
+# Per-account failed-login budget (counted only on failures)
+login_failures = RateLimiter(8, 900, "failed sign-ins for this account")

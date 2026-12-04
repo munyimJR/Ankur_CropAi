@@ -368,18 +368,20 @@ export async function askAdvisor(
 ): Promise<AdvisorReply> {
   if (getServiceMode() === "api") {
     try {
-      return await apiFetch<AdvisorReply>("/advisor/ask", {
+      const reply = await apiFetch<AdvisorReply>("/advisor/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          query: question,
+          query: question.slice(0, 500),
           lang: ctx.lang,
           crop: ctx.farm?.crop || "rice",
-          farmId: ctx.farm?.id,
         }),
       });
+      // The server knows only a few topics; when it has none, the richer local knowledge
+      // base below gets a chance instead.
+      if (reply.matched !== false) return reply;
     } catch {
-      // Fallback to local curated knowledge base
+      // Server unreachable: use the local knowledge base
     }
   }
 

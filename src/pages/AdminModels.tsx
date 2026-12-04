@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   LogIn,
   LogOut,
-  KeyRound,
+  
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useApp } from "../state";
@@ -57,8 +57,8 @@ export function AdminModels() {
 
   // Admin Login Modal State
   const [showLoginModal, setShowLoginModal] = useState(false);
-  const [adminUsername, setAdminUsername] = useState("polash");
-  const [adminPassword, setAdminPassword] = useState("2002");
+  const [adminUsername, setAdminUsername] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [loginErrorMsg, setLoginErrorMsg] = useState("");
 
@@ -132,26 +132,22 @@ export function AdminModels() {
     try {
       setLoginSubmitting(true);
       setLoginErrorMsg("");
-      const success = await login({
+      const res = await login({
         email: adminUsername.trim(),
         password: adminPassword,
       });
-      if (success) {
+      setAdminPassword("");
+      if (res.ok) {
         setShowLoginModal(false);
         notify(
           t(
-            "Logged in as Admin (Polash). Full editing access granted.",
-            "অ্যাডমিন (পলাশ) হিসেবে সফলভাবে লগইন হয়েছে।"
+            "Signed in. Administrators can manage models.",
+            "লগইন সফল। অ্যাডমিনরা মডেল পরিচালনা করতে পারেন।"
           )
         );
         await loadData();
       } else {
-        setLoginErrorMsg(
-          t(
-            "Invalid admin credentials. For testing, use username 'polash' and password '2002'.",
-            "ভুল তথ্য। পরীক্ষার জন্য ইউজারনেম 'polash' এবং পাসওয়ার্ড '2002' ব্যবহার করুন।"
-          )
-        );
+        setLoginErrorMsg(t(res.error.en, res.error.bn));
       }
     } catch (err: unknown) {
       setLoginErrorMsg(err instanceof Error ? err.message : "Authentication failed");
@@ -357,7 +353,7 @@ export function AdminModels() {
           </div>
           <div>
             <div className="text-2xl font-bold font-sans">
-              {isAdmin ? "ADMIN" : "OPERATOR"}
+              {isAdmin ? "ADMIN" : t("VIEWER", "দর্শক")}
             </div>
             <div className="text-xs text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
               <span>{t("Access Level", "অ্যাক্সেস স্তর")}</span>
@@ -1107,7 +1103,7 @@ export function AdminModels() {
         )}
       </AnimatePresence>
 
-      {/* Admin Login Modal (polash / 2002) */}
+      {/* Admin sign-in modal */}
       <AnimatePresence>
         {showLoginModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
@@ -1149,11 +1145,12 @@ export function AdminModels() {
               <form onSubmit={handleAdminAuth} className="space-y-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {t("Admin Username / Email", "অ্যাডমিন ইউজারনেম")}
+                    {t("Admin email", "অ্যাডমিন ইমেল")}
                   </label>
                   <input
-                    type="text"
+                    type="email"
                     required
+                    autoComplete="username"
                     value={adminUsername}
                     onChange={(e) => setAdminUsername(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-lg border border-border bg-background text-sm font-mono focus:outline-none focus:ring-2 focus:ring-lime"
@@ -1167,31 +1164,11 @@ export function AdminModels() {
                   <input
                     type="password"
                     required
+                    autoComplete="current-password"
                     value={adminPassword}
                     onChange={(e) => setAdminPassword(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-lg border border-border bg-background text-sm font-mono focus:outline-none focus:ring-2 focus:ring-lime"
                   />
-                </div>
-
-                {/* Quick-fill helper box */}
-                <div className="p-3 rounded-xl bg-muted/40 border border-border/50 flex items-center justify-between text-xs">
-                  <div className="space-y-0.5">
-                    <span className="font-semibold text-muted-foreground">
-                      {t("Configured Admin Credentials:", "নির্ধারিত অ্যাডমিন তথ্য:")}
-                    </span>
-                    <p className="font-mono text-foreground font-semibold">polash / 2002</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminUsername("polash");
-                      setAdminPassword("2002");
-                    }}
-                    className="text-leaf hover:underline flex items-center gap-1 font-semibold cursor-pointer"
-                  >
-                    <KeyRound size={13} />
-                    {t("Quick Fill", "স্বয়ংক্রিয় পূরণ")}
-                  </button>
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-2">

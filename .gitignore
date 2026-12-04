@@ -20,3 +20,8 @@ venv/
 # Dynamic uploads (preserve folder via .gitkeep)
 backend/uploads/*
 !backend/uploads/.gitkeep
+
+# Local secrets (never commit)
+.env
+backend/.env
+backend/.dev_secret_key

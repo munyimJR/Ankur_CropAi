@@ -96,12 +96,45 @@ export interface ClimateOverview {
   history: DailyWeather[]; // last 30 days
   risks: ClimateRisk[];
   isDemo: boolean;
+  /** e.g. "Open-Meteo Weather API (CC-BY 4.0)" when the data is live. */
+  sourceAttribution?: string | undefined;
 }
 
 export interface CropCondition {
   id: string;
   name: LocalizedText;
-  category: "healthy" | "fungal" | "bacterial" | "pest" | "nutrient";
+  category:
+    | "healthy"
+    | "fungal"
+    | "bacterial"
+    | "viral"
+    | "pest"
+    | "nutrient"
+    | "unknown";
+}
+
+/** Why a result carries no confident diagnosis (set by the server). */
+export type LowConfidenceReason =
+  | "model_other"
+  | "below_threshold"
+  | "ambiguous"
+  | "low_score"
+  | "crop_mismatch"
+  | "unsupported_crop";
+
+/** Reasons for which the server withholds a named condition. */
+export const ABSTAIN_REASONS: readonly LowConfidenceReason[] = [
+  "model_other",
+  "below_threshold",
+  "ambiguous",
+  "low_score",
+];
+
+export interface CropCoverage {
+  crop: CropId;
+  supported: boolean;
+  modelId?: string | null;
+  classes: LocalizedText[];
 }
 
 export interface CropAnalysisResult {
@@ -110,7 +143,7 @@ export interface CropAnalysisResult {
   condition: CropCondition;
   sampleConfidence: number;
   alternatives: { condition: CropCondition; sampleConfidence: number }[];
-  severity: "none" | "mild" | "moderate" | "high";
+  severity: "none" | "mild" | "moderate" | "high" | "unknown";
   guidance: LocalizedText[];
   supportedClasses: LocalizedText[];
   model: {
@@ -124,6 +157,9 @@ export interface CropAnalysisResult {
   isDemo: boolean;
   safetyNotice?: string;
   lowConfidence?: boolean;
+  lowConfidenceReason?: LowConfidenceReason | null | undefined;
+  /** True when the AI server was unreachable and this sample was generated in the browser. */
+  isFallback?: boolean | undefined;
 }
 
 export interface YieldPoint {
@@ -160,6 +196,9 @@ export interface AdvisorReply {
   caution: string;
   followUps: string[];
   kind: "general";
+  sourceCitations?: string[] | undefined;
+  /** False when the knowledge base had no topic for the question. */
+  matched?: boolean | undefined;
 }
 
 export type NotificationKind = "weather" | "crop" | "field" | "system";

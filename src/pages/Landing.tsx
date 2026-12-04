@@ -111,8 +111,8 @@ export function Landing() {
         </span>
         <Demo>
           {t(
-            "INTERACTIVE CONCEPT • NO LIVE AI",
-            "ইন্টারঅ্যাকটিভ ডেমো • বাস্তব AI নয়",
+            "REAL CROP-DISEASE AI • LIVE WEATHER • SAMPLE FIELDS",
+            "বাস্তব ফসল-রোগ AI • লাইভ আবহাওয়া • নমুনা জমি",
           )}
         </Demo>
       </div>
@@ -144,8 +144,8 @@ export function Landing() {
               </h3>
               <p>
                 {t(
-                  "Check Crop · Upload, explore, understand.",
-                  "ফসল যাচাই · ছবি দিন, নমুনা বিশ্লেষণ দেখুন।",
+                  "Check Crop · Upload a leaf, get a model-based check.",
+                  "ফসল যাচাই · পাতার ছবি দিন, মডেলের বিশ্লেষণ নিন।",
                 )}
               </p>
             </div>
@@ -178,8 +178,8 @@ export function Landing() {
                 </h3>
                 <p>
                   {t(
-                    "Explore weather patterns and seasonal risks.",
-                    "আবহাওয়ার ধরন ও মৌসুমি ঝুঁকি দেখুন।",
+                    "Live weather, forecasts and seasonal risks.",
+                    "লাইভ আবহাওয়া, পূর্বাভাস ও মৌসুমি ঝুঁকি।",
                   )}
                 </p>
               </div>
@@ -245,16 +245,16 @@ export function Landing() {
             [
               ScanLine,
               "Look a little closer.",
-              "Explore a crop image check and field observations.",
+              "Try a crop-disease check, live weather and field notes.",
               "আরও কাছ থেকে দেখুন।",
-              "ফসলের ছবি ও জমির পর্যবেক্ষণ দেখুন।",
+              "ফসল-রোগ যাচাই, লাইভ আবহাওয়া ও জমির নোট দেখুন।",
             ],
             [
               Sprout,
               "Find your next step.",
-              "Review sample guidance and ask a farming question.",
+              "Get guidance on what to do next and ask a farming question.",
               "পরবর্তী পদক্ষেপ জানুন।",
-              "নমুনা নির্দেশনা দেখুন, কৃষি প্রশ্ন করুন।",
+              "পরবর্তী করণীয়ের নির্দেশনা নিন, কৃষি প্রশ্ন করুন।",
             ],
           ].map(([Icon, title, desc, bn, bdesc], i) => {
             const I = Icon as typeof Map;

@@ -1,177 +1,165 @@
+import logging
 from datetime import datetime, timezone
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
+from app.models.crop_scan import CropScan
 from app.models.user import User, Profile
+from app.ratelimit import login_failures, login_limiter, register_limiter
 from app.schemas.auth import (
-    UserRegister,
-    UserLogin,
-    UserOut,
+    PasswordResetRequest,
     ProfileOut,
     ProfileUpdate,
     Token,
+    UserLogin,
+    UserOut,
+    UserRegister,
 )
 from app.security import (
-    hash_password,
-    verify_password,
     create_access_token,
+    dummy_hash,
     get_current_user,
+    hash_password,
+    needs_rehash,
+    verify_password,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-@router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
-def register(payload: UserRegister, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.email == payload.email.lower()).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists"
-        )
-    user = User(
-        email=payload.email.lower(),
-        hashed_password=hash_password(payload.password),
-        role="farmer",
-        is_active=True
-    )
-    db.add(user)
-    db.flush()
 
-    profile = Profile(
-        user_id=user.id,
-        name=payload.name,
-        phone=payload.phone,
-        district_id=payload.district_id,
-        area_unit=payload.area_unit,
-        weather_alerts=True,
-        simulate_errors=False
-    )
-    db.add(profile)
-    db.commit()
-    db.refresh(user)
+def _ensure_profile(user: User, db: Session) -> Profile:
+    if user.profile is None:
+        profile = Profile(user_id=user.id, name=user.email.split("@")[0][:60] or "Farmer", district_id="bogura")
+        db.add(profile)
+        db.commit()
+        db.refresh(user)
+    return user.profile
 
-    token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
-    user_out = UserOut(
+
+def _user_out(user: User) -> UserOut:
+    return UserOut(
         id=user.id,
         email=user.email,
         role=user.role,
-        profile=ProfileOut.model_validate(profile),
-        createdAt=user.created_at.isoformat()
+        profile=ProfileOut.model_validate(user.profile),
+        createdAt=user.created_at.isoformat(),
     )
-    return Token(accessToken=token, tokenType="bearer", user=user_out)
 
-@router.post("/login", response_model=Token)
+
+def _token_response(user: User) -> Token:
+    # Only the subject goes into the token; role and status are always read from the database.
+    token = create_access_token({"sub": user.id})
+    return Token(accessToken=token, tokenType="bearer", user=_user_out(user))
+
+
+@router.post(
+    "/register",
+    response_model=Token,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(register_limiter)],
+)
+def register(payload: UserRegister, db: Session = Depends(get_db)):
+    email = payload.email.lower()
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
+
+    user = User(email=email, hashed_password=hash_password(payload.password), role="farmer", is_active=True)
+    db.add(user)
+    try:
+        db.flush()
+        db.add(Profile(
+            user_id=user.id,
+            name=payload.name,
+            phone=payload.phone,
+            district_id=payload.district_id,
+            area_unit=payload.area_unit,
+            weather_alerts=True,
+            simulate_errors=False,
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
+    db.refresh(user)
+    return _token_response(user)
+
+
+@router.post("/login", response_model=Token, dependencies=[Depends(login_limiter)])
 def login(payload: UserLogin, db: Session = Depends(get_db)):
     login_id = payload.email.strip().lower()
-    user = db.query(User).filter(
-        (User.email == login_id) | (User.email == f"{login_id}@ankur.ag")
-    ).first()
+    login_failures.check(login_id)
 
-    # Automatic fallback for requested admin credentials polash / 2002
-    if not user and (login_id == "polash" or login_id == "polash@ankur.ag"):
-        if payload.password == "2002":
-            user = User(
-                email="polash@ankur.ag",
-                hashed_password=hash_password("2002"),
-                role="admin",
-                is_active=True
-            )
-            db.add(user)
-            db.flush()
-            prof = Profile(
-                user_id=user.id,
-                name="Polash (Admin)",
-                phone="+8801700000001",
-                district_id="dhaka",
-                area_unit="acre",
-                weather_alerts=True,
-                simulate_errors=False
-            )
-            db.add(prof)
-            db.commit()
-            db.refresh(user)
-
-    if not user or not verify_password(payload.password, user.hashed_password):
+    user = db.query(User).filter(User.email == login_id).first()
+    # Always run one password verification so response time does not reveal whether the
+    # account exists.
+    password_ok = verify_password(payload.password, user.hashed_password if user else dummy_hash())
+    if user is None or not password_ok:
+        login_failures.hit(login_id)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username/email or password",
+            detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User account is deactivated"
-        )
-    token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
-    profile = user.profile
-    if not profile:
-        profile = Profile(user_id=user.id, name=user.email.split("@")[0], district_id="bogura")
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is deactivated")
 
-    user_out = UserOut(
-        id=user.id,
-        email=user.email,
-        role=user.role,
-        profile=ProfileOut.model_validate(profile),
-        createdAt=user.created_at.isoformat()
-    )
-    return Token(accessToken=token, tokenType="bearer", user=user_out)
+    login_failures.clear(login_id)
+    if needs_rehash(user.hashed_password):
+        user.hashed_password = hash_password(payload.password)
+        db.commit()
+    _ensure_profile(user, db)
+    return _token_response(user)
+
 
 @router.get("/me", response_model=UserOut)
-def get_me(current_user: User = Depends(get_current_user)):
-    profile = current_user.profile
-    return UserOut(
-        id=current_user.id,
-        email=current_user.email,
-        role=current_user.role,
-        profile=ProfileOut.model_validate(profile),
-        createdAt=current_user.created_at.isoformat()
-    )
+def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _ensure_profile(current_user, db)
+    return _user_out(current_user)
+
 
 @router.patch("/me", response_model=UserOut)
 def update_me(payload: ProfileUpdate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    profile = current_user.profile
-    if payload.name is not None:
-        profile.name = payload.name
-    if payload.phone is not None:
-        profile.phone = payload.phone
-    if payload.district_id is not None:
-        profile.district_id = payload.district_id
-    if payload.area_unit is not None:
-        profile.area_unit = payload.area_unit
-    if payload.weather_alerts is not None:
-        profile.weather_alerts = payload.weather_alerts
-    if payload.simulate_errors is not None:
-        profile.simulate_errors = payload.simulate_errors
-    if payload.role is not None and payload.role in ["farmer", "admin", "extension_officer"]:
-        current_user.role = payload.role
-    
+    profile = _ensure_profile(current_user, db)
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    for field, value in changes.items():
+        setattr(profile, field, value)
     profile.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(current_user)
+    return _user_out(current_user)
 
-    return UserOut(
-        id=current_user.id,
-        email=current_user.email,
-        role=current_user.role,
-        profile=ProfileOut.model_validate(profile),
-        createdAt=current_user.created_at.isoformat()
-    )
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 def delete_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Account deletion workflow: permanently removes user profile, farms, and records."""
+    """Permanently removes the account, its farms, scans and the uploaded photos."""
+    image_paths = [
+        row[0] for row in db.query(CropScan.image_path).filter(CropScan.user_id == current_user.id).all()
+    ]
     db.delete(current_user)
     db.commit()
+
+    for stored in image_paths:
+        if not stored:
+            continue
+        try:
+            # Older rows stored "uploads/<name>"; only the file name is ever trusted.
+            (settings.UPLOAD_DIR / Path(stored).name).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove uploaded image %s", stored)
     return None
 
-@router.post("/password-reset")
-def request_password_reset(email: str, db: Session = Depends(get_db)):
-    _ = db.query(User).filter(User.email == email.lower()).first()
-    # Always return success message for security to prevent user enumeration
-    return {
-        "message": "If an account with this email exists, a password reset link has been dispatched."
-    }
+
+@router.post("/password-reset", status_code=status.HTTP_501_NOT_IMPLEMENTED)
+def request_password_reset(_payload: PasswordResetRequest):
+    """Email delivery is not configured in this deployment, so no reset link can be sent."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Password reset by email is not configured. Ask an administrator to reset your password.",
+    )

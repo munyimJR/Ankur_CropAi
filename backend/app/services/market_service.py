@@ -1,7 +1,9 @@
-from datetime import datetime, timezone
 from app.schemas.market import MarketOverviewOut, CommodityPriceOut
 
-# Verified baseline market prices from Bangladesh Department of Agricultural Marketing (DAM)
+# Static reference prices. Hand-entered sample values for illustration; NOT fetched from DAM or
+# any market feed and NOT updated automatically.
+PRICES_AS_OF = "2026-11-01"
+
 DAM_COMMODITIES = [
     {
         "crop": "rice",
@@ -57,7 +59,7 @@ DAM_COMMODITIES = [
 
 class MarketService:
     def get_prices(self) -> MarketOverviewOut:
-        now_str = datetime.now(timezone.utc).isoformat()
+        now_str = PRICES_AS_OF
         items = [
             CommodityPriceOut(
                 crop=c["crop"],
@@ -73,9 +75,11 @@ class MarketService:
             for c in DAM_COMMODITIES
         ]
         return MarketOverviewOut(
-            source="Department of Agricultural Marketing (DAM), Ministry of Agriculture, Bangladesh",
+            source="Indicative sample prices (not live, not an official DAM publication)",
             updatedAt=now_str,
-            commodities=items
+            isDemo=True,
+            disclaimer="Reference values for illustration only. Check current prices with your local market or DAM before selling.",
+            commodities=items,
         )
 
 market_service = MarketService()

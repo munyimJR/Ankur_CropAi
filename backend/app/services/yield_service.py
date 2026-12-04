@@ -33,7 +33,7 @@ class YieldService:
         low = season_data["low"]
         high = season_data["high"]
 
-        # Historical 5-year BBS divisional trendline
+        # Illustrative trend: a fixed +/-% ramp around the baseline, NOT recorded statistics.
         history = [
             YieldPointOut(label="2022", value=round(base * 0.92, 2)),
             YieldPointOut(label="2023", value=round(base * 0.95, 2)),
@@ -48,8 +48,11 @@ class YieldService:
             unit="t/ha",
             history=history,
             expected=YieldExpectedOut(low=low, mid=base, high=high),
-            isDemo=False,
-            modelMethodology="BBS Agricultural Statistics & BARI Agro-Climatic Baseline Projection"
+            isDemo=True,
+            modelMethodology=(
+                "Illustrative baseline: approximate national average yields with a fixed trend. "
+                "Not recorded statistics and not a trained forecast."
+            ),
         )
 
     def estimate_scenario(self, scenario: ScenarioEstimateInput) -> ScenarioEstimateOut:

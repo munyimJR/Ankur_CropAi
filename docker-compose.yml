@@ -1,41 +1,51 @@
+# Run the API with Postgres:
+#   SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))") \
+#   POSTGRES_PASSWORD=choose-a-password docker compose up --build -d
+# Optional: ADMIN_EMAIL / ADMIN_PASSWORD to create an administrator on first start.
+#
+# NOTE: this Postgres setup has not been exercised by the automated tests (they run on
+# SQLite). The API creates its own tables on startup; database/schema.sql is a design
+# reference and is intentionally not mounted.
 services:
   api:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: agripilot-api
+    container_name: ankur-api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql+psycopg://agripilot:secretpass@db:5432/agripilot
-      - SECRET_KEY=agripilot_bd_production_secure_secret_key_2026_bd
-      - CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://localhost:80","http://127.0.0.1:80"]
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://ankur:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/ankur
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173"]}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
     volumes:
-      - ./backend/uploads:/app/uploads
-      - ./backend/models_weights:/app/models_weights
+      - ankur-uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
 
   db:
-    image: postgis/postgis:16-3.4
-    container_name: agripilot-db
+    image: postgres:16
+    container_name: ankur-db
     restart: unless-stopped
     environment:
-      - POSTGRES_USER=agripilot
-      - POSTGRES_PASSWORD=secretpass
-      - POSTGRES_DB=agripilot
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ankur
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ankur
+    # Not published to the host: only the api container needs it.
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-init.sql
+      - ankur-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agripilot -d agripilot"]
+      test: ["CMD-SHELL", "pg_isready -U ankur -d ankur"]
       interval: 10s
       timeout: 5s
       retries: 5
 
 volumes:
-  pgdata:
+  ankur-pgdata:
+  ankur-uploads:

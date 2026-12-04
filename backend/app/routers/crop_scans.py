@@ -1,109 +1,117 @@
-import os
-import uuid
 import json
 import logging
-from typing import Optional, List, Tuple
-from pathlib import Path
+import re
+import uuid
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
-from PIL import Image
 
 from app.config import settings
 from app.database import get_db
-from app.models.user import User
 from app.models.crop_scan import CropScan, ScanFeedback
+from app.models.farm import Farm
 from app.models.observation import ActivityLog
+from app.models.user import User
+from app.ratelimit import scan_limiter
 from app.schemas.crop_scan import (
+    AlternativePrediction,
     CropAnalysisResultOut,
+    CropConditionSchema,
+    CropCoverageOut,
     FeedbackCreate,
     FeedbackOut,
-    CropConditionSchema,
-    AlternativePrediction,
     ModelMetadataOut,
 )
 from app.schemas.observation import LocalizedText
-from app.security import get_optional_user
-from app.services.inference_service import inference_engine
+from app.security import get_current_user, get_optional_user
+from app.services.farm_access import get_accessible_farm
+from app.services.inference_service import CROP_NAMES, ModelUnavailableError, inference_engine
+from app.services.uploads import validate_image_bytes
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Crop Guardian Diagnostics"])
 
-def validate_and_save_upload(file: UploadFile) -> Tuple[Path, str, int]:
-    if file.content_type not in settings.ALLOWED_IMAGE_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported image type '{file.content_type}'. Must be JPEG, PNG, or WebP."
-        )
-    # Check extension
-    ext = Path(file.filename or "image.jpg").suffix.lower()
-    if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
-        ext = ".jpg"
+_CROP_PATTERN = re.compile(r"^[a-z][a-z_]{1,31}$")
 
-    unique_name = f"{uuid.uuid4().hex}{ext}"
-    saved_path = settings.UPLOAD_DIR / unique_name
 
-    # Read bytes and check size
-    contents = file.file.read()
-    if len(contents) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty"
-        )
-    if len(contents) > settings.MAX_IMAGE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File exceeds maximum allowed size of {settings.MAX_IMAGE_SIZE_BYTES // (1024*1024)} MB"
-        )
+def _clean_crop(crop: str) -> str:
+    cleaned = crop.strip().lower()
+    if not _CROP_PATTERN.match(cleaned):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid crop name")
+    return cleaned
 
-    # Save to disk
-    with open(saved_path, "wb") as f:
-        f.write(contents)
 
-    # Safe image verification with PIL
-    try:
-        with Image.open(saved_path) as img:
-            img.verify()
-    except Exception:
-        if saved_path.exists():
-            os.remove(saved_path)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Corrupted or invalid image file"
-        )
+@router.get("/crop-scans/coverage", response_model=List[CropCoverageOut])
+def crop_coverage():
+    """Which crops the server can analyse right now, and the conditions it can report for each."""
+    out: List[CropCoverageOut] = []
+    for crop in CROP_NAMES:
+        model_id, session = inference_engine.model_for_crop(crop)
+        supported = session is not None
+        out.append(CropCoverageOut(
+            crop=crop,
+            supported=supported,
+            modelId=model_id if supported else None,
+            classes=inference_engine.classes_for_crop(crop) if supported else [],
+        ))
+    return out
 
-    return saved_path, file.filename or unique_name, len(contents)
 
-@router.post("/crop-scans", response_model=CropAnalysisResultOut)
-@router.post("/vision/analyze", response_model=CropAnalysisResultOut)
+@router.post("/crop-scans", response_model=CropAnalysisResultOut, dependencies=[Depends(scan_limiter)])
+@router.post("/vision/analyze", response_model=CropAnalysisResultOut, dependencies=[Depends(scan_limiter)])
 def analyze_crop_scan(
     image: UploadFile = File(...),
-    crop: str = Form("rice"),
-    farm_id: Optional[str] = Form(None),
+    crop: str = Form("rice", max_length=32),
+    farm_id: Optional[str] = Form(None, max_length=64),
     current_user: Optional[User] = Depends(get_optional_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    saved_path, orig_name, file_size = validate_and_save_upload(image)
-    
+    crop = _clean_crop(crop)
+    # Read at most one byte over the limit, so oversized uploads are rejected without
+    # buffering the whole body.
+    data = image.file.read(settings.MAX_IMAGE_SIZE_BYTES + 1)
+    validated = validate_image_bytes(data, image.content_type)
+
+    # Only keep a link to a field the signed-in user actually owns.
+    linked_farm_id: Optional[str] = None
+    if farm_id and current_user:
+        owned = db.query(Farm.id).filter(Farm.id == farm_id, Farm.user_id == current_user.id).first()
+        linked_farm_id = owned[0] if owned else None
+
+    # Photos are retained only for signed-in users (their scan history); guest photos are
+    # analysed and discarded.
+    saved_path = settings.UPLOAD_DIR / f"{uuid.uuid4().hex}{validated.ext}"
+    saved_path.write_bytes(validated.data)
+
     try:
-        result = inference_engine.predict(saved_path, crop=crop, farm_id=farm_id)
-    except Exception as e:
-        logger.error(f"Inference error: {e}")
+        result = inference_engine.predict(saved_path, crop=crop)
+    except ModelUnavailableError as exc:
+        saved_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except Exception:
+        saved_path.unlink(missing_ok=True)
+        logger.exception("Inference error")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Inference engine failure: {str(e)}"
+            detail="The analysis could not be completed. Please try another photo.",
         )
 
-    # Persist in database
-    scan_record = CropScan(
+    if current_user:
+        stored_path = saved_path.name  # resolved against UPLOAD_DIR, so any mounted volume works
+    else:
+        saved_path.unlink(missing_ok=True)
+        stored_path = ""
+
+    db.add(CropScan(
         id=result.id,
         user_id=current_user.id if current_user else None,
-        farm_id=farm_id,
+        farm_id=linked_farm_id,
         crop=crop,
-        image_path=str(saved_path.relative_to(settings.BASE_DIR)),
-        original_filename=orig_name,
-        file_size_bytes=file_size,
+        image_path=stored_path,
+        original_filename=None,
+        file_size_bytes=len(validated.data),
         predicted_class=result.condition.name.en,
         predicted_class_bn=result.condition.name.bn,
         condition_id=result.condition.id,
@@ -111,37 +119,41 @@ def analyze_crop_scan(
         confidence=result.sampleConfidence,
         severity=result.severity,
         guidance_json=json.dumps([g.model_dump() for g in result.guidance], ensure_ascii=False),
-        alternatives_json=json.dumps([a.model_dump() for a in result.alternatives], ensure_ascii=False),
+        # A dict (not a bare list) so the low-confidence flag survives a reload. Rows written by
+        # older versions hold a bare list and are still readable.
+        alternatives_json=json.dumps({
+            "alternatives": [a.model_dump() for a in result.alternatives],
+            "lowConfidence": result.lowConfidence,
+            "reason": result.lowConfidenceReason,
+        }, ensure_ascii=False),
         supported_classes_json=json.dumps([s.model_dump() for s in result.supportedClasses], ensure_ascii=False),
         model_name=result.model.name,
         model_version=result.model.version,
         is_demo=False,
-        safety_notice=result.safetyNotice
-    )
-    db.add(scan_record)
-
+        safety_notice=result.safetyNotice,
+    ))
     if current_user:
-        log = ActivityLog(
+        db.add(ActivityLog(
             user_id=current_user.id,
-            farm_id=farm_id,
+            farm_id=linked_farm_id,
             kind="scan",
             text_en=f"Crop check: {result.condition.name.en}",
-            text_bn=f"ফসল যাচাই: {result.condition.name.bn}"
-        )
-        db.add(log)
-
+            text_bn=f"ফসল যাচাই: {result.condition.name.bn}",
+        ))
     db.commit()
     return result
 
-@router.get("/crop-scans/{scan_id}", response_model=CropAnalysisResultOut)
-def get_crop_scan(scan_id: str, db: Session = Depends(get_db)):
-    scan = db.query(CropScan).filter(CropScan.id == scan_id).first()
-    if not scan:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan record not found")
 
-    guidance = [LocalizedText(**g) for g in json.loads(scan.guidance_json)]
-    alternatives = [AlternativePrediction(**a) for a in json.loads(scan.alternatives_json)]
-    supported = [LocalizedText(**s) for s in json.loads(scan.supported_classes_json)]
+def _scan_to_result(scan: CropScan) -> CropAnalysisResultOut:
+    raw = json.loads(scan.alternatives_json)
+    if isinstance(raw, dict):
+        alternatives_raw = raw.get("alternatives", [])
+        low_confidence = bool(raw.get("lowConfidence", False))
+        reason = raw.get("reason")
+    else:  # legacy rows
+        alternatives_raw = raw
+        low_confidence = scan.confidence < settings.LOW_CONFIDENCE_THRESHOLD
+        reason = None
 
     return CropAnalysisResultOut(
         id=scan.id,
@@ -149,67 +161,76 @@ def get_crop_scan(scan_id: str, db: Session = Depends(get_db)):
         condition=CropConditionSchema(
             id=scan.condition_id,
             name=LocalizedText(en=scan.predicted_class, bn=scan.predicted_class_bn),
-            category=scan.category
+            category=scan.category,
         ),
         sampleConfidence=scan.confidence,
-        alternatives=alternatives,
+        alternatives=[AlternativePrediction(**a) for a in alternatives_raw],
         severity=scan.severity,
-        guidance=guidance,
-        supportedClasses=supported,
+        guidance=[LocalizedText(**g) for g in json.loads(scan.guidance_json)],
+        supportedClasses=[LocalizedText(**s) for s in json.loads(scan.supported_classes_json)],
         model=ModelMetadataOut(name=scan.model_name, version=scan.model_version, mode="api"),
         analyzedAt=scan.created_at.isoformat(),
         isDemo=scan.is_demo,
         safetyNotice=scan.safety_notice,
-        lowConfidence=(scan.confidence < 0.40)
+        lowConfidence=low_confidence,
+        lowConfidenceReason=reason,
     )
 
-@router.get("/farms/{farm_id}/crop-scans", response_model=List[CropAnalysisResultOut])
-def get_farm_scans(farm_id: str, db: Session = Depends(get_db)):
-    scans = db.query(CropScan).filter(CropScan.farm_id == farm_id).order_by(CropScan.created_at.desc()).limit(20).all()
-    results = []
-    for scan in scans:
-        guidance = [LocalizedText(**g) for g in json.loads(scan.guidance_json)]
-        alternatives = [AlternativePrediction(**a) for a in json.loads(scan.alternatives_json)]
-        supported = [LocalizedText(**s) for s in json.loads(scan.supported_classes_json)]
-        results.append(
-            CropAnalysisResultOut(
-                id=scan.id,
-                crop=scan.crop,
-                condition=CropConditionSchema(
-                    id=scan.condition_id,
-                    name=LocalizedText(en=scan.predicted_class, bn=scan.predicted_class_bn),
-                    category=scan.category
-                ),
-                sampleConfidence=scan.confidence,
-                alternatives=alternatives,
-                severity=scan.severity,
-                guidance=guidance,
-                supportedClasses=supported,
-                model=ModelMetadataOut(name=scan.model_name, version=scan.model_version, mode="api"),
-                analyzedAt=scan.created_at.isoformat(),
-                isDemo=scan.is_demo,
-                safetyNotice=scan.safety_notice,
-                lowConfidence=(scan.confidence < 0.40)
-            )
-        )
-    return results
 
-@router.post("/crop-scans/{scan_id}/feedback", response_model=FeedbackOut, status_code=status.HTTP_201_CREATED)
+def _readable_scan(scan_id: str, user: Optional[User], db: Session) -> CropScan:
+    """Signed-in users' scans are private to them (and admins). Guest scans have no owner and
+    are reachable only by their unguessable 128-bit id."""
+    scan = db.query(CropScan).filter(CropScan.id == scan_id).first()
+    private = scan is not None and scan.user_id is not None
+    if scan is None or (private and (user is None or (scan.user_id != user.id and user.role != "admin"))):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan record not found")
+    return scan
+
+
+@router.get("/crop-scans/{scan_id}", response_model=CropAnalysisResultOut)
+def get_crop_scan(
+    scan_id: str,
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    return _scan_to_result(_readable_scan(scan_id, current_user, db))
+
+
+@router.get("/farms/{farm_id}/crop-scans", response_model=List[CropAnalysisResultOut])
+def get_farm_scans(
+    farm_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    farm = get_accessible_farm(farm_id, current_user, db)
+    scans = (
+        db.query(CropScan)
+        .filter(CropScan.farm_id == farm.id)
+        .order_by(CropScan.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return [_scan_to_result(s) for s in scans]
+
+
+@router.post(
+    "/crop-scans/{scan_id}/feedback",
+    response_model=FeedbackOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(scan_limiter)],
+)
 def submit_feedback(
     scan_id: str,
     payload: FeedbackCreate,
     current_user: Optional[User] = Depends(get_optional_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    scan = db.query(CropScan).filter(CropScan.id == scan_id).first()
-    if not scan:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan record not found")
-
+    scan = _readable_scan(scan_id, current_user, db)
     fb = ScanFeedback(
-        scan_id=scan_id,
+        scan_id=scan.id,
         user_id=current_user.id if current_user else None,
         is_accurate=payload.is_accurate,
-        farmer_notes=payload.farmer_notes
+        farmer_notes=payload.farmer_notes,
     )
     db.add(fb)
     db.commit()
@@ -219,5 +240,5 @@ def submit_feedback(
         scanId=fb.scan_id,
         isAccurate=fb.is_accurate,
         farmerNotes=fb.farmer_notes,
-        createdAt=fb.created_at.isoformat()
+        createdAt=fb.created_at.isoformat(),
     )

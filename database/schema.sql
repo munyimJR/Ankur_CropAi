@@ -1,5 +1,8 @@
 -- =============================================================================
--- AgriPilot BD Production Database Schema (PostgreSQL + PostGIS + RLS)
+-- Ankur database design reference (PostgreSQL + PostGIS + RLS).
+-- NOTE: the API does NOT load this file. It creates its own tables with SQLAlchemy on startup,
+-- and access control is enforced in the API layer (see backend/tests/test_security.py).
+-- The RLS policies below are not applied by the running app.
 -- =============================================================================
 
 -- Enable required extensions
