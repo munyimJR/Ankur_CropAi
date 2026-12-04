@@ -187,10 +187,15 @@ export function Climate() {
                   ))}
                 </div>
                 <p className="small muted">
-                  {t(
-                    "Example forecast. No live weather provider is connected.",
-                    "নমুনা পূর্বাভাস। বাস্তব আবহাওয়া সেবা যুক্ত নেই।",
-                  )}
+                  {data.isDemo
+                    ? t(
+                        "Example forecast. The live weather service could not be reached, so this is sample data.",
+                        "নমুনা পূর্বাভাস। লাইভ আবহাওয়া সেবায় সংযোগ হয়নি, তাই এটি নমুনা তথ্য।",
+                      )
+                    : t(
+                        "Live forecast from Open-Meteo (free, open weather data).",
+                        "ওপেন-মেটিও থেকে লাইভ পূর্বাভাস (বিনামূল্যের উন্মুক্ত আবহাওয়া তথ্য)।",
+                      )}
                 </p>
               </div>
             </div>
@@ -199,10 +204,15 @@ export function Climate() {
                 <div>
                   <h2>{t("Patterns worth watching", "নজর রাখার মতো ধরন")}</h2>
                   <p>
-                    {t(
-                      "Illustrative weather data for your selected district.",
-                      "নির্বাচিত জেলার নমুনা আবহাওয়ার তথ্য।",
-                    )}
+                    {data.isDemo
+                      ? t(
+                          "Sample weather data for your selected district.",
+                          "নির্বাচিত জেলার নমুনা আবহাওয়ার তথ্য।",
+                        )
+                      : t(
+                          "Recorded and forecast weather for your field's location.",
+                          "আপনার জমির অবস্থানের রেকর্ড করা ও পূর্বাভাসের আবহাওয়া।",
+                        )}
                   </p>
                 </div>
                 <div className="chart-controls">

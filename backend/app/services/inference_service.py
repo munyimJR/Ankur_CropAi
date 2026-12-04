@@ -211,6 +211,17 @@ CALIBRATION_KEYS = ("threshold", "margin", "blast_threshold", "blb_threshold")
 CLASS_THRESHOLD_KEYS = {"blast": "blast_threshold", "bacterial_leaf_blight": "blb_threshold"}
 
 
+def looks_like_lfs_pointer(path: Path) -> bool:
+    """A Git LFS pointer is a ~130-byte text stub that stands in for the real file when LFS objects
+    were not fetched. Loading it as ONNX would fail with a confusing protobuf error."""
+    try:
+        if path.stat().st_size > 1024:
+            return False
+        return path.read_bytes().startswith(b"version https://git-lfs")
+    except OSError:
+        return False
+
+
 class ModelSession:
     def __init__(self, model_id: str, model_path: Path, config_path: Optional[Path] = None):
         self.model_id = model_id
@@ -233,6 +244,13 @@ class ModelSession:
     def _load(self):
         if not self.model_path.exists():
             logger.warning(f"Model path does not exist: {self.model_path}")
+            return
+        if looks_like_lfs_pointer(self.model_path):
+            logger.error(
+                "%s is a Git LFS pointer, not model weights (the repository was cloned or built without "
+                "the LFS files). Run `git lfs pull` and restart. This model is unavailable until then.",
+                self.model_path.name,
+            )
             return
         logger.info(f"Loading ONNX session from {self.model_path}")
         self.session = ort.InferenceSession(

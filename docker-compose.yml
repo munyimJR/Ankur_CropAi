@@ -1,17 +1,19 @@
-# Run the API with Postgres:
+# Run the whole app (web + API + models) with Postgres:
+#   git lfs pull
 #   SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))") \
 #   POSTGRES_PASSWORD=choose-a-password docker compose up --build -d
-# Optional: ADMIN_EMAIL / ADMIN_PASSWORD to create an administrator on first start.
+# Then open http://localhost:8000. Optional: ADMIN_EMAIL / ADMIN_PASSWORD create an administrator,
+# LOVABLE_API_KEY enables the AI wording step of the advisor.
 #
-# NOTE: this Postgres setup has not been exercised by the automated tests (they run on
-# SQLite). The API creates its own tables on startup; database/schema.sql is a design
-# reference and is intentionally not mounted.
+# NOTE: the Postgres path is exercised by the optional CI job, not by the default local tests.
+# The API creates its own tables on startup; database/schema.sql is a design reference and is
+# intentionally not mounted.
 services:
-  api:
+  app:
     build:
-      context: ./backend
+      context: .
       dockerfile: Dockerfile
-    container_name: ankur-api
+    container_name: ankur-app
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
@@ -21,10 +23,10 @@ services:
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173"]}
+      LOVABLE_API_KEY: ${LOVABLE_API_KEY:-}
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
     volumes:
-      - ankur-uploads:/app/uploads
+      - ankur-data:/app/data   # signed-in users' photos
     depends_on:
       db:
         condition: service_healthy
@@ -37,7 +39,7 @@ services:
       POSTGRES_USER: ankur
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ankur
-    # Not published to the host: only the api container needs it.
+    # Not published to the host: only the app container needs it.
     volumes:
       - ankur-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -48,4 +50,4 @@ services:
 
 volumes:
   ankur-pgdata:
-  ankur-uploads:
+  ankur-data:

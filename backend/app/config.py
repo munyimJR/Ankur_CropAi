@@ -61,6 +61,10 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
 
+    # When set to a built web app (the Vite `dist` folder), this process also serves it, so one
+    # container is the whole product. Unset in development, where Vite serves the UI.
+    FRONTEND_DIST: Optional[Path] = None
+
     # File storage
     UPLOAD_DIR: Path = BASE_DIR / "uploads"
     MAX_IMAGE_SIZE_BYTES: int = 8 * 1024 * 1024  # 8 MB

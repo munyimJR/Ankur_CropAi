@@ -8,9 +8,21 @@ from pathlib import Path
 # Must be set before `app` is imported: settings are read once at import time. Values are
 # forced (not setdefault) so a developer's own .env or shell can never leak into tests.
 _TEST_UPLOADS = tempfile.mkdtemp(prefix="ankur_test_uploads_")
+
+# By default the suite runs on a private in-memory SQLite database. To run it against a real
+# server (CI does this for Postgres), set TEST_DATABASE_URL. Every table in that database is
+# DROPPED before and after the run, so its name must contain "test".
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+if TEST_DATABASE_URL:
+    from sqlalchemy.engine import make_url
+    if "test" not in (make_url(TEST_DATABASE_URL).database or "").lower():
+        raise RuntimeError(
+            "TEST_DATABASE_URL must point at a database whose name contains 'test': the suite drops all its tables."
+        )
+
 os.environ.update({
     "ENVIRONMENT": "development",
-    "DATABASE_URL": "sqlite://",  # one shared in-memory database
+    "DATABASE_URL": TEST_DATABASE_URL or "sqlite://",  # default: one shared in-memory database
     "SECRET_KEY": "test-only-signing-key-0123456789-abcdefghijklmnopqrstuvwxyz",
     "ADMIN_EMAIL": "admin@test.ankur",
     "ADMIN_PASSWORD": "TestAdminPass!42",
@@ -37,9 +49,15 @@ ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 @pytest.fixture(scope="session")
 def client():
+    from app.database import Base, engine
+    if TEST_DATABASE_URL:
+        Base.metadata.drop_all(bind=engine)  # start from an empty schema on a persistent server
     # Entering the context runs the app lifespan: schema creation + admin/model seeding.
     with TestClient(app) as test_client:
         yield test_client
+    if TEST_DATABASE_URL:
+        engine.dispose()
+        Base.metadata.drop_all(bind=engine)
 
 
 @pytest.fixture(autouse=True)
