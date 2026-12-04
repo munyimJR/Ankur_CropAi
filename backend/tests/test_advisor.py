@@ -287,6 +287,16 @@ def test_ask_endpoint_without_a_key_is_rule_based_and_cited(client, monkeypatch)
     assert body["usedPassages"] == ["pest_bph"] and body["sourceCitations"]
 
 
+def test_recorded_document_titles_are_never_presented_as_verified_citations(client, monkeypatch):
+    monkeypatch.setattr(settings, "LOVABLE_API_KEY", None)
+    body = client.post(f"{API}/advisor/ask", json={"query": "How do I save irrigation water in paddy?"}).json()
+    cites = body["sourceCitations"]
+    assert cites[0].startswith("Ankur knowledge base: ")  # the one citation that is always true
+    document_titles = cites[1:]
+    assert document_titles, "this entry records source titles"
+    assert all(c.startswith("Referenced by the knowledge base, not independently verified: ") for c in document_titles)
+
+
 def test_ask_endpoint_validates_days_after_planting(client):
     base = {"query": "water", "lang": "en"}
     assert client.post(f"{API}/advisor/ask", json={**base, "daysAfterPlanting": 45}).status_code == 200

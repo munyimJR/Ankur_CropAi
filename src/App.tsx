@@ -38,8 +38,16 @@ import { getServiceMode, setServiceMode } from "./services/config";
 import { useConnection } from "./services/status";
 import * as notifications from "./services/notifications.service";
 import { Landing } from "./pages/Landing";
-import { Dashboard, Fields } from "./pages/Fields";
-import { CheckCrop } from "./pages/CheckCrop";
+// The landing page and app shell load first; every screen behind them is fetched on demand.
+const Dashboard = lazy(() =>
+  import("./pages/Fields").then((m) => ({ default: m.Dashboard })),
+);
+const Fields = lazy(() =>
+  import("./pages/Fields").then((m) => ({ default: m.Fields })),
+);
+const CheckCrop = lazy(() =>
+  import("./pages/CheckCrop").then((m) => ({ default: m.CheckCrop })),
+);
 const Climate = lazy(() =>
   import("./pages/Insights").then((m) => ({ default: m.Climate })),
 );

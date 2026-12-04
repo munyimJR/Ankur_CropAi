@@ -2,75 +2,143 @@
 
 ## 1. Architecture
 
+Ankur ships as **one process**: the FastAPI service also serves the built React app, so a single container is
+the whole product (no CORS, no proxy rules, no second host).
+
 ```mermaid
 flowchart TD
-    User["Browser"] -->|"React SPA"| Frontend["Vite build (static files)"]
-    Frontend -->|"/api/v1, Bearer token"| Backend["FastAPI (single worker)"]
-    subgraph Backend
-        Auth["Auth, profiles"]
-        Farms["Fields, notes, cycles"]
-        Vision["Crop scans -> ONNX Runtime (CPU)"]
-        Weather["Weather -> Open-Meteo"]
-        Registry["Model registry (admin)"]
+    User["Browser"] -->|"HTTPS"| App
+    subgraph Container["One container (single worker)"]
+        App["FastAPI: serves the web app and /api/v1"]
+        App --> Vision["Crop models, ONNX Runtime CPU"]
+        App --> DB[("SQLite or Postgres")]
+        App --> Files[("/app/data/uploads: signed-in users' photos only")]
     end
-    Backend --> DB[("SQLite (dev) / Postgres")]
-    Backend --> Files[("uploads/ : signed-in users' photos only")]
+    App --> Weather["Open-Meteo"]
+    App --> Sat["Planetary Computer, Sentinel-2"]
+    App -.-> Gateway["Lovable AI gateway, optional"]
 ```
 
-## 2. Local development
+## 2. What has and has not been verified
 
-See the README quick start. Settings come from `backend/.env` (template: `backend/.env.example`).
+Be clear about this before you rely on a path.
+
+| Verified here (automated tests plus a live run) | Not verified here |
+| --- | --- |
+| Web app served by the API process: deep links, 404 rules, path-traversal safety, caching, gzip | `docker build` / `docker run` (no Docker on the development machine) |
+| Strict Content-Security-Policy: no violations across landing, crop check, climate (charts), fields (satellite) | The GitHub Actions workflow (written and syntax-checked, never run) |
+| Git LFS pointer detection (clear startup error, and the Dockerfile's build-time guard) | Hugging Face Spaces, Render, Fly or any real host |
+| Whole backend suite on SQLite, and the frontend suite and build | Postgres (the suite is Postgres-ready; the CI job is untried) |
+| Real Open-Meteo and Sentinel-2 calls, and the whole advisor path against a local stand-in gateway | The real Lovable gateway; `vercel.json` |
+
+The CI `container` job builds the image and smoke-tests it, which is the quickest way to turn the first
+column of "not verified" into "verified": push and read the job.
+
+## 3. Ways to run it
+
+### A. Docker (any container host)
+
+```sh
+git lfs pull                         # the .onnx model files are stored in Git LFS
+docker build -t ankur .
+docker run -p 8000:8000 \
+  -e SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))") \
+  -v ankur-data:/app/data ankur
+```
+
+Open http://localhost:8000. `SECRET_KEY` is required (the image runs with `ENVIRONMENT=production`) and
+`/app/data` holds the SQLite file and signed-in users' photos, so mount it as a volume if you want them kept.
+Set `PORT` if your host dictates one. The build **fails with a clear message** if the model files are Git LFS
+pointer stubs (you forgot `git lfs pull`); the server logs the same problem if it is started that way.
+
+### B. Docker Compose with Postgres
+
+```sh
+git lfs pull
+SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))") \
+POSTGRES_PASSWORD=choose-a-password \
+docker compose up --build -d
+```
+
+Requires both variables, serves on `127.0.0.1:8000`, and does not publish the database port. Optional:
+`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `LOVABLE_API_KEY`.
+
+### C. Hugging Face Spaces (free, suits a demo)
+
+Hugging Face supports Git LFS, which the model files need. This follows HF's Docker Spaces documentation as we
+understand it; check it against their current docs, since none of it has been run here.
+
+1. Create a Space with the **Docker** SDK (blank template).
+2. Add the Space as a remote and push a branch whose `README.md` starts with the Space metadata:
+   ```sh
+   git remote add space https://huggingface.co/spaces/<user>/<space>
+   git switch -c space
+   printf -- '---\ntitle: Ankur\nemoji: 🌱\nsdk: docker\napp_port: 7860\n---\n\n' | cat - README.md > README.tmp && mv README.tmp README.md
+   git commit -am "Add Space metadata" && git push space space:main
+   ```
+3. In the Space settings add a **secret** `SECRET_KEY` (required), and variable `PORT=7860`. Optional secrets:
+   `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `LOVABLE_API_KEY`.
+4. The image already runs as UID 1000 (what Spaces uses) and writes only under `/app/data`.
+
+Free Spaces have an **ephemeral disk** and sleep when idle. Accounts and signed-in photos are lost on a restart
+unless you point `DATABASE_URL` at an external Postgres (for example a free Neon database). Guests are unaffected.
+Open the Space a minute before a demo so the models are loaded.
+
+### D. Production-like run without Docker
+
+```sh
+npm run build                                   # creates dist/
+cd backend
+ENVIRONMENT=production SECRET_KEY=<long random string> FRONTEND_DIST=../dist \
+  uvicorn app.main:app --port 8000
+```
+
+This is exactly what the container does, and it is what the "verified" column above was tested with.
+
+### E. UI and API on different hosts
+
+Build the UI with `VITE_API_URL=https://your-api.example.com/api/v1`, host `dist/` on any static host or CDN, leave
+`FRONTEND_DIST` unset on the API, and add the UI's origin to `CORS_ORIGINS`. The existing `vercel.json`
+(frontend and backend as two Vercel services) has **not** been verified: the API bundles about 100 MB of models plus
+ONNX Runtime and needs a writable disk, which is unlikely to fit a serverless function. Prefer a container host for
+the API and, if you like Vercel for the UI, use option E.
+
+## 4. Configuration
+
+Settings come from environment variables or `backend/.env` (template: `backend/.env.example`).
 
 | Variable | Purpose |
 | --- | --- |
 | `ENVIRONMENT` | `development` (auto-creates a local signing key) or `production` (requires `SECRET_KEY`) |
 | `SECRET_KEY` | Token signing key. Required in production. |
 | `DATABASE_URL` | `sqlite:///./ankur.db` or `postgresql+psycopg://...` |
+| `FRONTEND_DIST` | Path to a built `dist/`; when set, this process also serves the web app |
+| `PORT` | Used by the Docker image's start command (default 8000) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Optional bootstrap administrator. Both or neither. |
-| `CORS_ORIGINS` | JSON list of allowed browser origins. No wildcard. |
+| `CORS_ORIGINS` | JSON list of allowed browser origins. No wildcard. Only matters when UI and API are on different hosts. |
 | `RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS` | Abuse protection; enable the proxy flag only behind a trusted proxy |
 | `UPLOAD_DIR` | Where signed-in users' photos are stored (mount a volume here) |
 | `LOVABLE_API_KEY` | Optional. Enables the AI wording step of the advisor via Lovable's AI gateway. Server-side only. |
 | `ADVISOR_MODEL`, `AI_GATEWAY_BASE_URL` | Gateway model id and base URL (defaults in `.env.example`) |
 | `ADVISOR_MAX_AI_CALLS_PER_DAY` | Hard daily cap on gateway calls (default 300), so a bug or abuse cannot drain credits |
+| `LOW_CONFIDENCE_THRESHOLD` | Top-class probability below which a result is "no confident match" (default 0.60) |
 | `VEGETATION_LOOKBACK_DAYS`, `VEGETATION_CACHE_TTL_SECONDS` | How far back to look for clear Sentinel-2 passes, and how long results are cached |
 
-Frontend: `VITE_API_URL` overrides the default `/api/v1` (only needed when the API is on another origin).
+Frontend build: `VITE_API_URL` overrides the default `/api/v1` (only for option E).
 
-## 3. Production checklist
+## 5. Production checklist
 
-1. Generate a signing key and set `ENVIRONMENT=production`:
-   `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-2. Use Postgres (`DATABASE_URL`) and a persistent volume for `UPLOAD_DIR`.
+1. Set `ENVIRONMENT=production` and a generated `SECRET_KEY`.
+2. Persist `/app/data` (or `UPLOAD_DIR`) and use Postgres (`DATABASE_URL`) if accounts must survive redeploys.
 3. Set `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` once, then remove the password from the environment.
-4. Set `CORS_ORIGINS` to your real site origin(s).
-5. Serve over HTTPS. Behind a reverse proxy, set `TRUST_PROXY_HEADERS=true` so rate limits apply per client.
-6. **Run a single API worker.** Active-model routing and rate-limit counters live in process memory.
-7. Fetch the model files: `git lfs pull` (the `.onnx` files are stored in Git LFS).
+4. Serve over HTTPS. Behind a reverse proxy set `TRUST_PROXY_HEADERS=true` so rate limits apply per client.
+5. **Run a single API worker.** Active-model routing and rate-limit counters live in process memory.
+6. `git lfs pull` before building (the `.onnx` files are stored in Git LFS).
 
-If an older deployment ever created the published default accounts (`polash@ankur.ag`,
-`admin@ankur.ag`), they are disabled automatically on startup while they still use those passwords.
+If an older deployment ever created the published default accounts (`polash@ankur.ag`, `admin@ankur.ag`), they
+are disabled automatically on startup while they still use those passwords.
 
-### Docker
-
-```sh
-SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))") \
-POSTGRES_PASSWORD=choose-a-password \
-docker compose up --build -d
-```
-
-The compose file requires both variables and does not publish the database port. The Postgres path
-is **not covered by the automated tests** (they run on SQLite), so smoke-test it before relying on it.
-`database/schema.sql` is a design reference and is not loaded by the API.
-
-### Hosting notes
-
-The API bundles roughly 100 MB of models plus ONNX Runtime and needs a writable disk for SQLite or
-uploads. That suits a container host (Render, Fly.io, Railway, Hugging Face Spaces) better than a
-serverless function. The static frontend can sit on any CDN. The existing `vercel.json` has not been
-verified against Vercel's function size and filesystem limits.
-
-## 4. External services
+## 6. External services
 
 | Service | Used for | Key? |
 | --- | --- | --- |
@@ -78,28 +146,42 @@ verified against Vercel's function size and filesystem limits.
 | Microsoft Planetary Computer (STAC + Data API) | Sentinel-2 NDVI maps | No (anonymous; fine for small scale, request a token for heavy use) |
 | Lovable AI gateway | Optional advisor wording | Yes, `LOVABLE_API_KEY` |
 
-The server needs outbound HTTPS to these hosts. If one is unreachable the app says so and falls back
-(sample weather, a labelled simulated vegetation illustration, the knowledge-base answer).
+The server needs outbound HTTPS to these hosts. If one is unreachable the app says so and falls back (sample
+weather, a labelled simulated vegetation illustration, the knowledge-base answer). The first satellite request for a
+place takes about 5 s; results are cached for 6 hours.
 
-**AI gateway status:** the integration follows Lovable's documented base URL, bearer authentication and
-OpenAI-style chat messages, and is covered by tests with a mocked gateway. The exact `/chat/completions`
-path and JSON behaviour are **not documented by Lovable and have not been exercised against the real
-gateway**. After setting the key, ask the advisor one question: if the answer shows an "AI-WRITTEN" badge it
-works; if not, `GET /api/v1/advisor/status` and the server log show why (`auth_failed`, `no_credits`, ...),
-and answers keep working from the knowledge base meanwhile.
+**AI gateway status:** the integration follows Lovable's documented base URL, bearer authentication and OpenAI-style
+chat messages, and is covered by tests with a mocked gateway. The exact `/chat/completions` path and JSON behaviour
+are **not documented by Lovable and have not been exercised against the real gateway**. After setting the key, ask the
+advisor one question: an "AI-WRITTEN" badge means it works; if not, `GET /api/v1/advisor/status` and the server log
+show why (`auth_failed`, `no_credits`, ...), and answers keep working from the knowledge base meanwhile.
 
-## 5. Tests
+## 7. Tests and CI
 
 ```sh
 npm test && npm run build
-cd backend && python -m pytest tests
+cd backend && pip install -r requirements-dev.txt && python -m pytest tests
 ```
 
-Backend tests use an in-memory database, a temporary upload directory, a fast password-hash setting
-and a configured test administrator, so they never touch your local data.
+Backend tests use an in-memory SQLite database, a temporary upload directory, a fast password-hash setting and a
+configured test administrator, so they never touch your data. To run them against a real server instead:
 
-## 6. Operations
+```sh
+TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost/ankur_test python -m pytest tests
+```
 
-- `GET /api/v1/health` returns 503 when the database is unreachable or no model loaded.
-- Photos of signed-in users are deleted when they delete their account. Guest photos are never kept.
+**Every table in that database is dropped before and after**, so its name must contain `test` (the suite refuses to
+run otherwise).
+
+`.github/workflows/ci.yml` runs the frontend job and the backend (SQLite) job as required checks. The Postgres and
+container jobs are marked `continue-on-error` because they have never run; remove that line once they are green. CI
+restores the model files from the Actions cache and only calls `git lfs pull` on a miss, because GitHub's free LFS
+bandwidth is small.
+
+## 8. Operations and troubleshooting
+
+- `GET /api/v1/health` returns 503 when the database is unreachable or no model loaded, and lists the loaded models.
+- **"Model files are Git LFS pointers"** in the logs or the build: run `git lfs pull` and rebuild or restart.
+- **Container exits at start with a `SECRET_KEY` error:** that is intended; set `SECRET_KEY`.
+- Signed-in users' photos are deleted when they delete their account. Guest photos are never kept.
 - Replace or add models through the admin panel or `POST /api/v1/models/upload` (see MODEL_INTEGRATION.md).

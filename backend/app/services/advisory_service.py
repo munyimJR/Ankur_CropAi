@@ -29,9 +29,17 @@ _TOPICS = {
 }
 
 
+UNVERIFIED_SOURCE_PREFIX = "Referenced by the knowledge base, not independently verified: "
+
+
 def _citations(entry: dict) -> List[str]:
-    """What the farmer sees under an answer: the knowledge-base entry plus any recorded sources."""
-    return [f"Ankur knowledge base: {entry['title']['en']}", *entry.get("sources", [])]
+    """What the farmer sees under an answer: the knowledge-base entry itself (always real), plus any
+    document titles its author recorded. Those titles have not been checked against the actual
+    publications, so they are shown as references, never as verified citations."""
+    return [
+        f"Ankur knowledge base: {entry['title']['en']}",
+        *[f"{UNVERIFIED_SOURCE_PREFIX}{src}" for src in entry.get("sources", [])],
+    ]
 
 
 class AdvisoryService:
