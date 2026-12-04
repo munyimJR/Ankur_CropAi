@@ -5,14 +5,17 @@ import { apiFetch, maybeSimulateFailure, newId } from "./http";
 import type {
   AdvisorContext,
   AdvisorReply,
+  AdvisorStatus,
   Lang,
   LocalizedText,
 } from "./types";
 
 /**
- * Farm Advisor — LOCAL demonstration responses only (no AI model, no paid API).
- * Responses are general information written for the demo, not externally reviewed.
- * A future self-hosted model would implement: POST /v1/advisor/ask → AdvisorReply
+ * Farm Advisor.
+ * API mode: POST /advisor/ask. The server retrieves knowledge-base passages and, only if an AI
+ * gateway key is configured there, lets a model phrase the answer from those passages alone.
+ * Offline (or Demo mode): the small hand-written library below answers instead, flagged
+ * `mode: "local"`. None of it has been reviewed by an agronomist.
  */
 interface Topic {
   id: string;
@@ -362,6 +365,16 @@ function contextLine(ctx: AdvisorContext, lang: Lang): string | null {
     : `For your selected field: ${crop}, ${g.days} days after planting.`;
 }
 
+/** Whether the server's advisor is AI-assisted. Null when the server cannot be reached. */
+export async function getAdvisorStatus(): Promise<AdvisorStatus | null> {
+  if (getServiceMode() !== "api") return null;
+  try {
+    return await apiFetch<AdvisorStatus>("/advisor/status");
+  } catch {
+    return null;
+  }
+}
+
 export async function askAdvisor(
   question: string,
   ctx: AdvisorContext,
@@ -375,6 +388,15 @@ export async function askAdvisor(
           query: question.slice(0, 500),
           lang: ctx.lang,
           crop: ctx.farm?.crop || "rice",
+          // Only the crop and its age go to the server, never the field's name or location.
+          ...(ctx.farm
+            ? {
+                daysAfterPlanting: Math.min(
+                  400,
+                  growthStage(ctx.farm.plantingDate, ctx.farm.crop).days,
+                ),
+              }
+            : {}),
         }),
       });
       // The server knows only a few topics; when it has none, the richer local knowledge
@@ -399,5 +421,6 @@ export async function askAdvisor(
     bullets: topic.bullets.map((b) => b[lang]),
     caution: CAUTION[lang],
     followUps: topic.followUps.map((f) => f[lang]),
+    mode: "local",
   };
 }

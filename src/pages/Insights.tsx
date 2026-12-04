@@ -32,13 +32,20 @@ import {
   PageHead,
   Demo,
   DataBadge,
+  LiveBadge,
   FarmSelect,
   LoadState,
   Empty,
 } from "../components/common";
 import { getClimate } from "../services/climate.service";
 import { getYieldOverview, estimateScenario } from "../services/yield.service";
-import { askAdvisor, SUGGESTED_QUESTIONS } from "../services/advisor.service";
+import {
+  askAdvisor,
+  getAdvisorStatus,
+  SUGGESTED_QUESTIONS,
+} from "../services/advisor.service";
+import { describeError } from "../lib/errors";
+import { getServiceMode } from "../services/config";
 import { logActivity } from "../services/activity.service";
 import { CROPS, getCrop, SEASONS } from "../lib/crops";
 import { findDistrict } from "../lib/geo";
@@ -645,9 +652,12 @@ type Message = {
   question: string;
   reply?: AdvisorReply;
   error?: boolean;
+  errorText?: { en: string; bn: string };
 };
 export function Advisor() {
   const { t, lang, farm } = useApp();
+  const status = useResource(() => getAdvisorStatus(), [getServiceMode()]);
+  const aiOn = status.data?.aiEnabled === true;
   const [messages, setMessages] = useState<Message[]>([]),
     [question, setQuestion] = useState(""),
     [busy, setBusy] = useState(false);
@@ -673,14 +683,18 @@ export function Advisor() {
       if (alive.current) {
         setMessages((m) => m.map((x) => (x.id === id ? { ...x, reply } : x)));
         logActivity("advisor", {
-          en: "Explored a demo advisor question",
-          bn: "ডেমো পরামর্শককে প্রশ্ন করা হয়েছে",
+          en: "Asked the farm advisor a question",
+          bn: "কৃষি পরামর্শককে প্রশ্ন করা হয়েছে",
         });
       }
-    } catch {
+    } catch (err) {
       if (alive.current)
         setMessages((m) =>
-          m.map((x) => (x.id === id ? { ...x, error: true } : x)),
+          m.map((x) =>
+            x.id === id
+              ? { ...x, error: true, errorText: describeError(err) }
+              : x,
+          ),
         );
     } finally {
       if (alive.current) setBusy(false);
@@ -698,7 +712,13 @@ export function Advisor() {
           "জিজ্ঞাসা করুন, জানুন, শুরুর ধারণা নিন।",
         )}
       >
-        <Demo>{t("RULE-BASED ANSWERS", "নিয়ম-ভিত্তিক উত্তর")}</Demo>
+        {aiOn ? (
+          <LiveBadge>
+            {t("AI · GROUNDED IN KNOWLEDGE BASE", "AI · তথ্যভান্ডার থেকে")}
+          </LiveBadge>
+        ) : (
+          <Demo>{t("RULE-BASED ANSWERS", "নিয়ম-ভিত্তিক উত্তর")}</Demo>
+        )}
       </PageHead>
       <div className="advisor-layout">
         <section className="chat-panel">
@@ -725,10 +745,15 @@ export function Advisor() {
                 </span>
                 <h2>{t("What’s on your mind?", "আপনি কী জানতে চান?")}</h2>
                 <p>
-                  {t(
-                    "From soil to seasonal changes, start with a question. I use a small local library of demonstration responses.",
-                    "মাটি থেকে মৌসুমের পরিবর্তন, একটি প্রশ্ন দিয়ে শুরু করুন। এখানে সীমিত স্থানীয় নমুনা উত্তর দেওয়া হয়।",
-                  )}
+                  {aiOn
+                    ? t(
+                        "From soil to seasonal changes, start with a question. I answer only from a small knowledge base and show you which parts I used. If it doesn't cover your question, I'll say so.",
+                        "মাটি থেকে মৌসুমের পরিবর্তন, একটি প্রশ্ন দিয়ে শুরু করুন। আমি শুধু ছোট একটি তথ্যভান্ডার থেকে উত্তর দিই এবং কোন অংশ ব্যবহার করেছি তা দেখাই। প্রশ্নটি তার বাইরে হলে সেটা জানিয়ে দেব।",
+                      )
+                    : t(
+                        "From soil to seasonal changes, start with a question. I pick the best match from a small hand-written knowledge base. If nothing fits, I'll say so instead of guessing.",
+                        "মাটি থেকে মৌসুমের পরিবর্তন, একটি প্রশ্ন দিয়ে শুরু করুন। আমি ছোট একটি হাতে-লেখা তথ্যভান্ডার থেকে সবচেয়ে মানানসই উত্তর বেছে দিই। কিছু না মিললে অনুমান না করে সেটাই জানাব।",
+                      )}
                 </p>
                 <div className="suggestions">
                   {SUGGESTED_QUESTIONS.map((q) => (
@@ -748,15 +773,60 @@ export function Advisor() {
                       <div className="row">
                         <Sprout size={18} />
                         <strong>{m.reply.title}</strong>
-                        <Demo>{t("RULE-BASED", "নিয়ম-ভিত্তিক")}</Demo>
+                        {m.reply.mode === "ai" ? (
+                          <LiveBadge>{t("AI-WRITTEN", "AI-লিখিত")}</LiveBadge>
+                        ) : m.reply.mode === "local" ? (
+                          <Demo>{t("OFFLINE SAMPLE", "অফলাইন নমুনা")}</Demo>
+                        ) : (
+                          <Demo>{t("KNOWLEDGE BASE", "তথ্যভান্ডার")}</Demo>
+                        )}
                       </div>
                       <p>{m.reply.body}</p>
-                      <ul>
-                        {m.reply.bullets.map((b) => (
-                          <li key={b}>{b}</li>
-                        ))}
-                      </ul>
+                      {m.reply.matched === false ? (
+                        <div className="followups">
+                          {m.reply.bullets.map((b) => (
+                            <button
+                              key={b}
+                              disabled={busy}
+                              onClick={() => void send(b)}
+                            >
+                              {b}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <ul>
+                          {m.reply.bullets.map((b) => (
+                            <li key={b}>{b}</li>
+                          ))}
+                        </ul>
+                      )}
                       <small>{m.reply.caution}</small>
+                      {aiOn &&
+                        m.reply.mode === "kb" &&
+                        ["no_credits", "rate_limited", "budget_exhausted", "timeout", "unreachable"].includes(
+                          m.reply.aiStatus ?? "",
+                        ) && (
+                          <small className="muted">
+                            {t(
+                              "The AI step is unavailable right now, so this is the knowledge-base entry as written.",
+                              "AI ধাপটি এখন পাওয়া যাচ্ছে না, তাই তথ্যভান্ডারের মূল উত্তর দেখানো হয়েছে।",
+                            )}
+                          </small>
+                        )}
+                      {!!m.reply.sourceCitations?.length && (
+                        <details className="sources">
+                          <summary>
+                            {t("Sources used", "ব্যবহৃত সূত্র")} (
+                            {m.reply.sourceCitations.length})
+                          </summary>
+                          <ul>
+                            {m.reply.sourceCitations.map((c) => (
+                              <li key={c}>{c}</li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
                       <div className="followups">
                         {m.reply.followUps.map((q) => (
                           <button
@@ -772,10 +842,12 @@ export function Advisor() {
                   )}
                   {m.error && (
                     <div role="alert" className="error-text">
-                      {t(
-                        "Could not load a response. Turn off simulated errors in Settings and try again.",
-                        "উত্তর লোড হয়নি। সেটিংসে ডেমো ত্রুটি বন্ধ করে আবার চেষ্টা করুন।",
-                      )}
+                      {m.errorText
+                        ? t(m.errorText.en, m.errorText.bn)
+                        : t(
+                            "Could not load a response. Please try again.",
+                            "উত্তর লোড হয়নি। আবার চেষ্টা করুন।",
+                          )}
                       <button
                         className="text-button"
                         disabled={busy}
@@ -793,7 +865,9 @@ export function Advisor() {
                 <span />
                 <span />
                 <span />
-                {t("Preparing a local response…", "নমুনা উত্তর তৈরি হচ্ছে…")}
+                {aiOn
+                  ? t("Reading the knowledge base…", "তথ্যভান্ডার দেখা হচ্ছে…")
+                  : t("Finding the best match…", "সবচেয়ে মানানসই উত্তর খোঁজা হচ্ছে…")}
               </div>
             )}
             <div ref={bottom} />
@@ -860,10 +934,15 @@ export function Advisor() {
               )}
             </h3>
             <p>
-              {t(
-                "Answers come from a small hand-written knowledge base (keyword matching, not an AI chatbot) and have not been reviewed by an agronomist. For authoritative information, visit:",
-                "উত্তরগুলো ছোট একটি হাতে-লেখা তথ্যভান্ডার থেকে আসে (কিওয়ার্ড মেলানো, AI চ্যাটবট নয়) এবং কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
-              )}
+              {aiOn
+                ? t(
+                    "A model writes each answer, but only from passages in a small hand-written knowledge base, which are listed under every answer. That knowledge base has not been reviewed by an agronomist. For authoritative information, visit:",
+                    "একটি মডেল উত্তর লেখে, তবে শুধু ছোট একটি হাতে-লেখা তথ্যভান্ডারের অংশ থেকে, যা প্রতিটি উত্তরের নিচে দেখানো হয়। তথ্যভান্ডারটি কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
+                  )
+                : t(
+                    "Answers come from a small hand-written knowledge base (relevance matching, not an AI chatbot) and have not been reviewed by an agronomist. For authoritative information, visit:",
+                    "উত্তরগুলো ছোট একটি হাতে-লেখা তথ্যভান্ডার থেকে আসে (প্রাসঙ্গিকতা মেলানো, AI চ্যাটবট নয়) এবং কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
+                  )}
             </p>
             <a href="https://dae.gov.bd" target="_blank" rel="noreferrer">
               Department of Agricultural Extension <ArrowUpRight size={15} />

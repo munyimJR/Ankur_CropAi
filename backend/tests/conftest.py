@@ -44,7 +44,7 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limits():
-    for limiter in (ratelimit.login_limiter, ratelimit.register_limiter, ratelimit.scan_limiter, ratelimit.login_failures):
+    for limiter in ratelimit.ALL_LIMITERS:
         limiter.reset()
     yield
 

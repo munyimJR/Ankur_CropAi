@@ -30,6 +30,10 @@ See the README quick start. Settings come from `backend/.env` (template: `backen
 | `CORS_ORIGINS` | JSON list of allowed browser origins. No wildcard. |
 | `RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS` | Abuse protection; enable the proxy flag only behind a trusted proxy |
 | `UPLOAD_DIR` | Where signed-in users' photos are stored (mount a volume here) |
+| `LOVABLE_API_KEY` | Optional. Enables the AI wording step of the advisor via Lovable's AI gateway. Server-side only. |
+| `ADVISOR_MODEL`, `AI_GATEWAY_BASE_URL` | Gateway model id and base URL (defaults in `.env.example`) |
+| `ADVISOR_MAX_AI_CALLS_PER_DAY` | Hard daily cap on gateway calls (default 300), so a bug or abuse cannot drain credits |
+| `VEGETATION_LOOKBACK_DAYS`, `VEGETATION_CACHE_TTL_SECONDS` | How far back to look for clear Sentinel-2 passes, and how long results are cached |
 
 Frontend: `VITE_API_URL` overrides the default `/api/v1` (only needed when the API is on another origin).
 
@@ -66,7 +70,25 @@ uploads. That suits a container host (Render, Fly.io, Railway, Hugging Face Spac
 serverless function. The static frontend can sit on any CDN. The existing `vercel.json` has not been
 verified against Vercel's function size and filesystem limits.
 
-## 4. Tests
+## 4. External services
+
+| Service | Used for | Key? |
+| --- | --- | --- |
+| Open-Meteo | Weather and climate risks | No |
+| Microsoft Planetary Computer (STAC + Data API) | Sentinel-2 NDVI maps | No (anonymous; fine for small scale, request a token for heavy use) |
+| Lovable AI gateway | Optional advisor wording | Yes, `LOVABLE_API_KEY` |
+
+The server needs outbound HTTPS to these hosts. If one is unreachable the app says so and falls back
+(sample weather, a labelled simulated vegetation illustration, the knowledge-base answer).
+
+**AI gateway status:** the integration follows Lovable's documented base URL, bearer authentication and
+OpenAI-style chat messages, and is covered by tests with a mocked gateway. The exact `/chat/completions`
+path and JSON behaviour are **not documented by Lovable and have not been exercised against the real
+gateway**. After setting the key, ask the advisor one question: if the answer shows an "AI-WRITTEN" badge it
+works; if not, `GET /api/v1/advisor/status` and the server log show why (`auth_failed`, `no_credits`, ...),
+and answers keep working from the knowledge base meanwhile.
+
+## 5. Tests
 
 ```sh
 npm test && npm run build
@@ -76,7 +98,7 @@ cd backend && python -m pytest tests
 Backend tests use an in-memory database, a temporary upload directory, a fast password-hash setting
 and a configured test administrator, so they never touch your local data.
 
-## 5. Operations
+## 6. Operations
 
 - `GET /api/v1/health` returns 503 when the database is unreachable or no model loaded.
 - Photos of signed-in users are deleted when they delete their account. Guest photos are never kept.

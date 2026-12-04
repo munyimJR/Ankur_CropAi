@@ -81,3 +81,17 @@ register_limiter = RateLimiter(10, 3600, "registrations")
 scan_limiter = RateLimiter(30, 60, "scan requests")
 # Per-account failed-login budget (counted only on failures)
 login_failures = RateLimiter(8, 900, "failed sign-ins for this account")
+# Endpoints that call out to other services or run heavy computation
+advisor_limiter = RateLimiter(20, 60, "advisor questions")
+vegetation_limiter = RateLimiter(20, 60, "satellite requests")
+explain_limiter = RateLimiter(10, 60, "explanation requests")
+
+ALL_LIMITERS = (
+    login_limiter,
+    register_limiter,
+    scan_limiter,
+    login_failures,
+    advisor_limiter,
+    vegetation_limiter,
+    explain_limiter,
+)

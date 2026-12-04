@@ -14,10 +14,12 @@ import {
 import { motion } from "motion/react";
 import { useApp, useResource } from "../state";
 import { PageHead, Demo, LiveBadge } from "../components/common";
+import { EvidenceMap } from "../components/EvidenceMap";
 import { CROPS } from "../lib/crops";
 import { describeError } from "../lib/errors";
 import {
   analyzeCropImage,
+  explainCropImage,
   fetchCropCoverage,
   validateImage,
   supportedClasses,
@@ -33,6 +35,7 @@ import {
   type CropId,
   type CropAnalysisResult,
   type CropCoverage,
+  type CropExplanation,
 } from "../services/types";
 
 /** True when the server deliberately withheld a diagnosis (no confident match or no model). */
@@ -86,7 +89,10 @@ export function CheckCrop() {
     [stage, setStage] = useState<AnalysisStage>("upload"),
     [result, setResult] = useState<CropAnalysisResult>(),
     [dragging, setDragging] = useState(false),
-    [feedbackGiven, setFeedbackGiven] = useState<boolean | null>(null);
+    [feedbackGiven, setFeedbackGiven] = useState<boolean | null>(null),
+    [explanation, setExplanation] = useState<CropExplanation>(),
+    [explainBusy, setExplainBusy] = useState(false),
+    [explainError, setExplainError] = useState("");
   const input = useRef<HTMLInputElement>(null),
     token = useRef(0);
   // What the server's models can really do, per crop (API mode only).
@@ -103,6 +109,11 @@ export function CheckCrop() {
     },
     [],
   );
+  useEffect(() => {
+    // A new result or photo invalidates any explanation drawn for the previous one.
+    setExplanation(undefined);
+    setExplainError("");
+  }, [result, file]);
   useEffect(() => {
     if (!file) {
       setPreview("");
@@ -169,6 +180,19 @@ export function CheckCrop() {
           "নমুনা ছবি পাওয়া যায়নি। নিজের ছবি দিন।",
         ),
       );
+    }
+  }
+  async function showEvidence(forCrop: CropId) {
+    if (!file) return;
+    setExplainBusy(true);
+    setExplainError("");
+    try {
+      setExplanation(await explainCropImage({ image: file, crop: forCrop }));
+    } catch (err) {
+      const m = describeError(err);
+      setExplainError(t(m.en, m.bn));
+    } finally {
+      setExplainBusy(false);
     }
   }
   async function analyze() {
@@ -570,6 +594,37 @@ export function CheckCrop() {
                   </li>
                 ))}
               </ul>
+              {live && !result.isDemo && !isWithheld(result) && !!file && !!preview && (
+                <section className="evidence" aria-live="polite">
+                  {explanation ? (
+                    <EvidenceMap src={preview} explanation={explanation} />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={explainBusy}
+                        onClick={() => void showEvidence(result.crop)}
+                      >
+                        {explainBusy
+                          ? t("Looking at the photo…", "ছবি দেখা হচ্ছে…")
+                          : t("Show where the model looked", "মডেল কোথায় দেখেছে দেখুন")}
+                      </button>
+                      <p className="small muted">
+                        {t(
+                          "Sends your photo to the server once more to build the map. It is not stored.",
+                          "মানচিত্র তৈরিতে ছবিটি আরেকবার সার্ভারে পাঠানো হয়। এটি সংরক্ষণ করা হয় না।",
+                        )}
+                      </p>
+                    </>
+                  )}
+                  {explainError && (
+                    <p className="error-text" role="alert">
+                      {explainError}
+                    </p>
+                  )}
+                </section>
+              )}
               <div className="row" style={{ marginTop: "1rem", marginBottom: "0.5rem", gap: "0.5rem" }}>
                 <span className="small muted">{t("Was this analysis helpful?", "এই ফলাফল কি উপযোগী ছিল?")}</span>
                 <button

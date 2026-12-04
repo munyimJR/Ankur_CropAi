@@ -1,14 +1,16 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.user import User
+from app.ratelimit import vegetation_limiter
 from app.routers.weather import LatQuery, LngQuery
+from app.schemas.vegetation import VegetationOut
 from app.security import get_optional_user
 from app.services.farm_access import resolve_farm_coords
-from app.services.satellite_service import satellite_service
+from app.services.satellite_service import SatelliteUnavailable, satellite_service
 from app.services.weather_service import weather_service
 
 router = APIRouter(tags=["Field Intelligence Overview"])
@@ -64,3 +66,23 @@ def get_satellite_status(
 ):
     f_lat, f_lng = resolve_farm_coords(farm_id, db, current_user, lat, lng)
     return satellite_service.get_field_satellite_status(farm_id, f_lat, f_lng)
+
+
+@router.get(
+    "/farms/{farm_id}/vegetation",
+    response_model=VegetationOut,
+    dependencies=[Depends(vegetation_limiter)],
+)
+async def get_vegetation(
+    farm_id: str,
+    lat: Optional[float] = LatQuery,
+    lng: Optional[float] = LngQuery,
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    """Real Sentinel-2 NDVI for the area around the field (cloud-masked, last few clear passes)."""
+    f_lat, f_lng = resolve_farm_coords(farm_id, db, current_user, lat, lng)
+    try:
+        return await satellite_service.get_vegetation(farm_id, f_lat, f_lng)
+    except SatelliteUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))

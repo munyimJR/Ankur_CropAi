@@ -18,6 +18,7 @@ from app.schemas.crop_scan import (
     CropConditionSchema,
     AlternativePrediction,
     ModelMetadataOut,
+    ExplainOut,
 )
 from app.schemas.observation import LocalizedText
 
@@ -183,6 +184,19 @@ class Decision:
     reason: Optional[str]
 
 
+@dataclass(frozen=True)
+class Interpretation:
+    """What a model output means for the selected crop (see InferenceEngine._interpret)."""
+    top_idx: int
+    candidates: List[int]  # ranked class indices, "other" excluded where the model has one
+    reason: Optional[str]  # low-confidence reason code, or None
+    mismatch_note: str
+
+    @property
+    def unclassified(self) -> bool:
+        return self.reason in ABSTAIN_REASONS
+
+
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 _RESAMPLING = {
@@ -309,6 +323,26 @@ class ModelSession:
         logits = logits / self.temperature
         exp = np.exp(logits - np.max(logits))
         return exp / np.sum(exp)
+
+    def predict_probs_many(self, tensors: np.ndarray, chunk: int = 16) -> np.ndarray:
+        """Temperature-scaled softmax for a batch (N,3,H,W) -> (N,classes), run in chunks so memory
+        stays bounded. Falls back to one-by-one for models exported with a fixed batch size of 1."""
+        if self.session is None:
+            raise ModelUnavailableError(f"Model {self.model_id} is not loaded.")
+        parts = []
+        for i in range(0, len(tensors), chunk):
+            part = tensors[i:i + chunk]
+            try:
+                logits = self.session.run([self.output_name], {self.input_name: part})[0]
+            except Exception:
+                logits = np.concatenate([
+                    self.session.run([self.output_name], {self.input_name: part[j:j + 1]})[0]
+                    for j in range(len(part))
+                ])
+            parts.append(logits)
+        logits = np.concatenate(parts).astype(np.float64) / self.temperature
+        exp = np.exp(logits - logits.max(axis=1, keepdims=True))
+        return exp / exp.sum(axis=1, keepdims=True)
 
     def decide(self, probs: np.ndarray) -> Decision:
         """Pick the top class, abstaining when it is the model's own 'other' class or when it
@@ -450,6 +484,10 @@ def format_condition_details(raw_name: str, selected_crop: str = "") -> Dict[str
 
 class ModelUnavailableError(RuntimeError):
     """Raised when the model mapped to a crop cannot run (missing or failed to load)."""
+
+
+class UnsupportedCropError(ValueError):
+    """Raised when no model exists for a crop and an explanation was requested."""
 
 
 GENERAL_CROP_KEYS = ("general", "any")
@@ -614,6 +652,70 @@ class InferenceEngine:
             ],
         }
 
+    def explain(self, image: Image.Image, crop: str, grid: int = 8, window_cells: int = 2) -> ExplainOut:
+        """Occlusion sensitivity: slide a mean-coloured square over the photo and measure how much
+        the model's score for the class drops. Cells whose cover hurts the score most are where
+        the model found its evidence. It needs only forward passes, so it works with ONNX Runtime
+        (Grad-CAM would need gradients). It explains the model, not the plant: a bright cell means
+        "the model relied on this", not "the disease is here"."""
+        crop_lower = crop.strip().lower()
+        key = "general" if crop_lower in GENERAL_CROP_KEYS else crop_lower
+        model_id, session = self.model_for_crop(key)
+        if session is None and key not in self.active_models:
+            raise UnsupportedCropError(crop)
+        if session is None or model_id is None:
+            raise ModelUnavailableError(f"The AI model for '{crop}' is not loaded on this server.")
+
+        tensor = session.preprocess(image)  # (1,3,S,S), already the model's own crop
+        probs = session.predict_probs(tensor)
+        interp = self._interpret(session, model_id, crop, probs)
+        # Explain the class that was shown. When no condition was reported, explain the closest
+        # candidate and say so (the UI labels it "not a diagnosis").
+        if interp.unclassified and interp.candidates:
+            target = interp.candidates[0]
+        else:
+            target = interp.top_idx
+        base = float(probs[target])
+
+        size = session.input_size
+        cell = size // grid
+        window = cell * window_cells
+        offsets = list(range(0, size - window + 1, cell))
+        positions = [(r, c) for r in offsets for c in offsets]
+        batch = np.repeat(tensor, len(positions), axis=0)
+        for k, (r, c) in enumerate(positions):
+            batch[k, :, r:r + window, c:c + window] = 0.0  # 0 after normalisation = the dataset's mean colour
+        drops = base - session.predict_probs_many(batch)[:, target]
+
+        heat = np.zeros((grid, grid))
+        hits = np.zeros((grid, grid))
+        for (r, c), drop in zip(positions, drops):
+            gr, gc = r // cell, c // cell
+            heat[gr:gr + window_cells, gc:gc + window_cells] += drop
+            hits[gr:gr + window_cells, gc:gc + window_cells] += 1
+        heat = np.clip(heat / np.maximum(hits, 1), 0.0, None)
+        peak = float(heat.max())
+        # Normalise for display; a tiny peak means no region mattered much (diffuse evidence).
+        normalised = heat / peak if peak > 1e-9 else heat
+        diffuse = peak < 0.05
+
+        info = format_condition_details(session.labels.get(target, f"Class_{target}"), crop)
+        return ExplainOut(
+            crop=crop,
+            modelId=model_id,
+            target=CropConditionSchema(
+                id=info["id"], name=to_localized_text(info["name"]), category=info["category"]
+            ),
+            targetScore=round(base, 3),
+            abstained=interp.unclassified,
+            method="occlusion",
+            gridSize=grid,
+            grid=[[round(float(v), 3) for v in row] for row in normalised],
+            peakDrop=round(peak, 3),
+            diffuse=diffuse,
+            cropFraction=session.crop_pct,
+        )
+
     def _unsupported_result(self, crop: str) -> CropAnalysisResultOut:
         names = CROP_NAMES.get(crop.strip().lower(), {"en": crop.title(), "bn": crop})
         return CropAnalysisResultOut(
@@ -652,19 +754,13 @@ class InferenceEngine:
             lowConfidenceReason="unsupported_crop",
         )
 
-    def predict(self, image_path: Path, crop: str) -> CropAnalysisResultOut:
+    def _interpret(
+        self, session: "ModelSession", model_id: str, crop: str, probs: np.ndarray
+    ) -> "Interpretation":
+        """Decide what a probability vector means for the selected crop: the leading class, the
+        ranked candidates, and why (if at all) the result is low-confidence. Shared by `predict`
+        and `explain` so the heatmap always describes the same decision the farmer was shown."""
         crop_lower = crop.strip().lower()
-        if crop_lower in GENERAL_CROP_KEYS:
-            model_id, session = self.model_for_crop("general")
-        else:
-            model_id, session = self.model_for_crop(crop_lower)
-            if session is None and crop_lower not in self.active_models:
-                return self._unsupported_result(crop)
-        if session is None or model_id is None:
-            raise ModelUnavailableError(f"The AI model for '{crop}' is not loaded on this server.")
-
-        with Image.open(image_path) as img:
-            probs = session.predict_probs(session.preprocess(img))
 
         def label_of(idx: int) -> str:
             return session.labels.get(int(idx), f"Class_{idx}")
@@ -708,7 +804,30 @@ class InferenceEngine:
         if reason is None and top_prob < settings.LOW_CONFIDENCE_THRESHOLD:
             reason = "low_score"
 
-        unclassified = reason in ABSTAIN_REASONS
+        return Interpretation(top_idx=top_idx, candidates=candidates, reason=reason, mismatch_note=mismatch_note)
+
+    def predict(self, image_path: Path, crop: str) -> CropAnalysisResultOut:
+        crop_lower = crop.strip().lower()
+        if crop_lower in GENERAL_CROP_KEYS:
+            model_id, session = self.model_for_crop("general")
+        else:
+            model_id, session = self.model_for_crop(crop_lower)
+            if session is None and crop_lower not in self.active_models:
+                return self._unsupported_result(crop)
+        if session is None or model_id is None:
+            raise ModelUnavailableError(f"The AI model for '{crop}' is not loaded on this server.")
+
+        with Image.open(image_path) as img:
+            probs = session.predict_probs(session.preprocess(img))
+
+        def label_of(idx: int) -> str:
+            return session.labels.get(int(idx), f"Class_{idx}")
+
+        interp = self._interpret(session, model_id, crop, probs)
+        top_idx, candidates, reason = interp.top_idx, interp.candidates, interp.reason
+        mismatch_note = interp.mismatch_note
+        top_prob = float(probs[top_idx])
+        unclassified = interp.unclassified
         ranked = [i for i in candidates if i != top_idx] if not unclassified else list(candidates)
         alt_indices = ranked[:2]
 

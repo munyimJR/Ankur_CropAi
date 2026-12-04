@@ -30,6 +30,7 @@ import {
   Empty,
 } from "../components/common";
 import { describeError } from "../lib/errors";
+import { SatelliteVegetation } from "../components/SatelliteVegetation";
 import {
   Dialog,
   DialogContent,
@@ -473,18 +474,11 @@ function FieldDetail({ farm }: { farm: Farm }) {
       </div>
       {tab === "overview" ? (
         <>
-          <Vegetation farm={farm} />
+          <SatelliteVegetation farm={farm} />
           <div className="info-inline">
             <CalendarDays size={19} />
             <span>
               {t("Planted", "রোপণ")}: {farm.plantingDate}
-            </span>
-            <Leaf size={19} />
-            <span>
-              {t(
-                "Simulated vegetation, not satellite imagery",
-                "নমুনা চিত্র, বাস্তব স্যাটেলাইট ছবি নয়",
-              )}
             </span>
           </div>
         </>
