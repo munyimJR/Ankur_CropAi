@@ -110,6 +110,9 @@ satellite maps (the server needs outbound internet for weather and satellite dat
 administrator. There is **no built-in default admin**. Optional AI advisor: set `LOVABLE_API_KEY` (billed in
 Lovable credits, capped by `ADVISOR_MAX_AI_CALLS_PER_DAY`).
 
+Deploying: [DEPLOYMENT.md](DEPLOYMENT.md) covers Docker, Hugging Face Spaces and Render (a `render.yaml` is included, one repo, no
+separate backend branch). Peak memory is about 350 MB.
+
 Without the backend the app still works: **Settings → Engine Mode → Offline Demo**, or let it fall back
 automatically (a banner then says the data is sample data). Hosting guides: [DEPLOYMENT.md](DEPLOYMENT.md).
 

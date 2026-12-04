@@ -172,3 +172,40 @@ def test_explain_endpoint_is_rate_limited(client, monkeypatch):
 def test_explain_route_does_not_shadow_scan_lookup(client):
     assert client.get(f"{API}/crop-scans/explain").status_code in (404, 405)
     assert client.get(f"{API}/crop-scans/scan_missing").status_code == 404
+
+
+# ---------------------------------------------------------------------- memory: batch size
+class _RecordingSession:
+    """Wraps a real ONNX session and records how many images each forward pass receives."""
+
+    def __init__(self, inner):
+        self._inner, self.batch_sizes = inner, []
+
+    def run(self, outputs, feed):
+        self.batch_sizes.append(len(next(iter(feed.values()))))
+        return self._inner.run(outputs, feed)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def test_explanation_batches_are_capped_so_peak_memory_stays_small(monkeypatch):
+    rice = inference_engine.models["rice_mobilenetv3"]
+    recorder = _RecordingSession(rice.session)
+    monkeypatch.setattr(rice, "session", recorder)
+    monkeypatch.setattr(settings, "EXPLAIN_BATCH_SIZE", 4)
+    inference_engine.explain(white_leaf(), "rice")
+    sizes = recorder.batch_sizes
+    assert sizes[0] == 1                      # the baseline pass on the original photo
+    assert max(sizes[1:]) == 4                # 49 occluded copies in batches of at most 4
+    assert sum(sizes[1:]) == 49 and len(sizes[1:]) == 13
+
+
+def test_batch_size_changes_memory_not_the_answer(monkeypatch):
+    img = white_leaf()
+    monkeypatch.setattr(settings, "EXPLAIN_BATCH_SIZE", 1)
+    small = inference_engine.explain(img, "rice")
+    monkeypatch.setattr(settings, "EXPLAIN_BATCH_SIZE", 16)
+    large = inference_engine.explain(img, "rice")
+    assert np.array(small.grid) == pytest.approx(np.array(large.grid), abs=1e-3)
+    assert small.peakDrop == pytest.approx(large.peakDrop, abs=1e-3)

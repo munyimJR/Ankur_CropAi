@@ -15,10 +15,19 @@ from app.config import settings
 
 
 def client_ip(request: Request) -> str:
+    """The address rate limits are counted against.
+
+    Behind trusted proxies each one appends the address it saw to X-Forwarded-For, so only the entries
+    near the END are trustworthy; a client can put anything it likes at the front. With N trusted
+    proxies the real client is the Nth entry from the end.
+    """
     if settings.TRUST_PROXY_HEADERS:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+            hops = settings.TRUSTED_PROXY_HOPS
+            if parts:
+                return parts[-hops] if len(parts) >= hops else parts[0]
     return request.client.host if request.client else "unknown"
 
 
