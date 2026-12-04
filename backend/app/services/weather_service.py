@@ -15,7 +15,7 @@ from app.schemas.weather import (
 logger = logging.getLogger(__name__)
 
 def wmo_code_to_condition(code: int, rain_mm: float = 0.0) -> str:
-    """Map WMO weather code to AgriPilot condition: sunny, partly, cloudy, rain, storm."""
+    """Map WMO weather code to an Ankur condition: sunny, partly, cloudy, rain, storm."""
     if code in [95, 96, 99] or rain_mm > 35:
         return "storm"
     if code in [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82] or rain_mm > 3:
@@ -56,17 +56,26 @@ class WeatherService:
                 )
 
         # Call Open-Meteo API
-        url = (
-            f"{settings.OPEN_METEO_BASE_URL}/forecast"
-            f"?latitude={lat}&longitude={lng}"
-            f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m"
-            f"&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max"
-            f"&timezone=Asia%2FDhaka&past_days=30&forecast_days=7"
-        )
+        params = {
+            "latitude": lat,
+            "longitude": lng,
+            "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
+            "daily": (
+                "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,"
+                "precipitation_probability_max,relative_humidity_2m_mean"
+            ),
+            "timezone": "Asia/Dhaka",
+            "past_days": 30,
+            "forecast_days": 7,
+        }
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                res = await client.get(url, headers={"User-Agent": "Ankur/1.0 (https://ankur-bd.ag)"})
+                res = await client.get(
+                    f"{settings.OPEN_METEO_BASE_URL}/forecast",
+                    params=params,
+                    headers={"User-Agent": "Ankur/1.1 (precision-agriculture demo)"},
+                )
                 res.raise_for_status()
                 data = res.json()
         except Exception as e:
@@ -90,6 +99,7 @@ class WeatherService:
         min_temps: List[float] = daily_raw.get("temperature_2m_min", [])
         precip_sums: List[float] = daily_raw.get("precipitation_sum", [])
         precip_probs: List[int] = daily_raw.get("precipitation_probability_max", [])
+        humidity_means: List[float] = daily_raw.get("relative_humidity_2m_mean", [])
 
         # The first 30 items are past_days, items from index 30 onwards are today + 6 forecast days
         history_days: List[DailyWeatherOut] = []
@@ -106,6 +116,8 @@ class WeatherService:
             d_rain = float(precip_sums[i]) if i < len(precip_sums) else 0.0
             d_prob = int(precip_probs[i]) if (i < len(precip_probs) and precip_probs[i] is not None) else (80 if d_rain > 5 else 20)
             d_cond = wmo_code_to_condition(d_code, d_rain)
+            # Each day gets its own mean humidity (falls back to the current reading if absent).
+            d_hum = humidity_means[i] if (i < len(humidity_means) and humidity_means[i] is not None) else cur_hum
 
             item = DailyWeatherOut(
                 date=d_time,
@@ -114,7 +126,7 @@ class WeatherService:
                 minC=round(d_min, 1),
                 rainMm=round(d_rain, 1),
                 rainChance=d_prob,
-                humidity=cur_hum
+                humidity=int(round(d_hum))
             )
 
             if i < split_idx:
@@ -185,8 +197,16 @@ class WeatherService:
             sourceAttribution="Open-Meteo Weather API (CC-BY 4.0)"
         )
 
-        self._cache[cache_key] = (now, overview)
+        self._store(cache_key, now, overview)
         return overview
+
+    def _store(self, key: str, timestamp: float, overview: ClimateOverviewOut) -> None:
+        """Insert into the cache, evicting the oldest entries so memory stays bounded."""
+        self._cache[key] = (timestamp, overview)
+        overflow = len(self._cache) - settings.WEATHER_CACHE_MAX_ENTRIES
+        if overflow > 0:
+            for old_key in sorted(self._cache, key=lambda k: self._cache[k][0])[:overflow]:
+                self._cache.pop(old_key, None)
 
     def _fallback_weather(self, farm_id: str, lat: float, lng: float) -> ClimateOverviewOut:
         """Safe deterministic fallback when external weather API is momentarily unreachable."""

@@ -12,11 +12,13 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useApp } from "../state";
-import { PageHead, Demo, FarmSelect } from "../components/common";
+import { useApp, useResource } from "../state";
+import { PageHead, Demo, LiveBadge } from "../components/common";
 import { CROPS } from "../lib/crops";
+import { describeError } from "../lib/errors";
 import {
   analyzeCropImage,
+  fetchCropCoverage,
   validateImage,
   supportedClasses,
   submitScanFeedback,
@@ -24,9 +26,58 @@ import {
   type AnalysisStage,
 } from "../services/analysis.service";
 import { getServiceMode } from "../services/config";
-import type { CropId, CropAnalysisResult } from "../services/types";
+import { ServiceError } from "../services/http";
+import { useConnection } from "../services/status";
+import {
+  ABSTAIN_REASONS,
+  type CropId,
+  type CropAnalysisResult,
+  type CropCoverage,
+} from "../services/types";
+
+/** True when the server deliberately withheld a diagnosis (no confident match or no model). */
+function isWithheld(r: CropAnalysisResult): boolean {
+  const reason = r.lowConfidenceReason;
+  return (
+    !!reason &&
+    (reason === "unsupported_crop" ||
+      (ABSTAIN_REASONS as readonly string[]).includes(reason))
+  );
+}
+
+/** Short, farmer-readable explanation of why a result carries no confident diagnosis. */
+function lowConfidenceCopy(
+  r: CropAnalysisResult,
+  t: (en: string, bn: string) => string,
+): string | null {
+  const reason = r.lowConfidenceReason;
+  if (reason === "unsupported_crop")
+    return t(
+      "Ankur has no AI model for this crop yet, so nothing was inferred from your photo.",
+      "এই ফসলের জন্য অঙ্কুরের এখনো AI মডেল নেই, তাই আপনার ছবি থেকে কিছু অনুমান করা হয়নি।",
+    );
+  if (reason === "crop_mismatch")
+    return t(
+      "This photo looks more like a different crop than the one you selected. Check that you chose the right crop.",
+      "ছবিটি আপনার বেছে নেওয়া ফসলের চেয়ে অন্য ফসলের মতো দেখাচ্ছে। সঠিক ফসল বেছেছেন কিনা দেখুন।",
+    );
+  if (reason && (ABSTAIN_REASONS as readonly string[]).includes(reason))
+    return t(
+      "The model isn't sure enough to name a condition for this photo, so none is shown. Try a closer, sharper photo of a single leaf in daylight.",
+      "এই ছবির জন্য মডেল যথেষ্ট নিশ্চিত নয়, তাই কোনো রোগের নাম দেখানো হয়নি। দিনের আলোতে একটি পাতার কাছ থেকে স্পষ্ট ছবি তুলে আবার চেষ্টা করুন।",
+    );
+  if (r.lowConfidence)
+    return t(
+      "Low confidence. Symptoms may be unclear, mixed, or affected by lighting. Inspect the leaf in daylight.",
+      "কনফিডেন্স কম। লক্ষণ স্পষ্ট নয় বা আলোর প্রভাব থাকতে পারে। দিনের আলোতে পাতা আবার দেখুন।",
+    );
+  return null;
+}
 export function CheckCrop() {
-  const { t, lang, farm, notify } = useApp();
+  const { t, lang, farm, notify, isAuthenticated, profile } = useApp();
+  const live = getServiceMode() === "api";
+  const connection = useConnection(); // hooks must run unconditionally
+  const offline = live && connection === "offline";
   const [file, setFile] = useState<File>(),
     [preview, setPreview] = useState(""),
     [crop, setCrop] = useState<CropId>("rice"),
@@ -38,6 +89,14 @@ export function CheckCrop() {
     [feedbackGiven, setFeedbackGiven] = useState<boolean | null>(null);
   const input = useRef<HTMLInputElement>(null),
     token = useRef(0);
+  // What the server's models can really do, per crop (API mode only).
+  const coverage = useResource<CropCoverage[]>(
+    () => (live ? fetchCropCoverage() : Promise.resolve([])),
+    [live],
+  );
+  const coverageKnown = live && !coverage.error && !!coverage.data?.length;
+  const cov = coverage.data?.find((c) => c.crop === crop);
+  const unsupportedCrop = coverageKnown && !!cov && !cov.supported;
   useEffect(
     () => () => {
       token.current++;
@@ -79,13 +138,21 @@ export function CheckCrop() {
       );
     }
   }
-  const stageLabels = {
-    upload: t("Preparing your image", "ছবি প্রস্তুত হচ্ছে"),
-    prepare: t("Checking the file", "ফাইল পরীক্ষা হচ্ছে"),
-    inspect: t("Loading demo classes", "ডেমো শ্রেণি লোড হচ্ছে"),
-    compare: t("Preparing a sample result", "নমুনা ফলাফল তৈরি হচ্ছে"),
-    guidance: t("Gathering general guidance", "সাধারণ নির্দেশনা সংগ্রহ হচ্ছে"),
-  };
+  const stageLabels = live
+    ? {
+        upload: t("Uploading your photo", "ছবি আপলোড হচ্ছে"),
+        prepare: t("Preparing the image", "ছবি প্রস্তুত করা হচ্ছে"),
+        inspect: t("Running the disease model", "রোগ শনাক্তকরণ মডেল চলছে"),
+        compare: t("Comparing with known conditions", "পরিচিত অবস্থার সাথে মেলানো হচ্ছে"),
+        guidance: t("Preparing guidance", "নির্দেশনা তৈরি হচ্ছে"),
+      }
+    : {
+        upload: t("Preparing your image", "ছবি প্রস্তুত হচ্ছে"),
+        prepare: t("Checking the file", "ফাইল পরীক্ষা হচ্ছে"),
+        inspect: t("Loading demo classes", "ডেমো শ্রেণি লোড হচ্ছে"),
+        compare: t("Preparing a sample result", "নমুনা ফলাফল তৈরি হচ্ছে"),
+        guidance: t("Gathering general guidance", "সাধারণ নির্দেশনা সংগ্রহ হচ্ছে"),
+      };
   async function sample() {
     try {
       const r = await fetch("/photos/leaf.webp");
@@ -118,14 +185,23 @@ export function CheckCrop() {
         },
       );
       if (id === token.current) setResult(data);
-    } catch {
-      if (id === token.current)
+    } catch (err) {
+      if (id === token.current) {
+        const known = err instanceof ServiceError && err.code === "invalid_input";
+        const msg = describeError(err);
+        const base =
+          known && ["type", "size", "empty"].includes(err.message)
+            ? t(
+                "Choose a JPG, PNG or WebP image under 8 MB.",
+                "৮ মেগাবাইটের কম JPG, PNG বা WebP ছবি দিন।",
+              )
+            : t(msg.en, msg.bn);
         setError(
-          t(
-            "Analysis could not finish. Retry or turn off simulated errors in Settings.",
-            "বিশ্লেষণ শেষ করা যায়নি। আবার চেষ্টা করুন বা সেটিংসে ডেমো ত্রুটি বন্ধ করুন।",
-          ),
+          profile.simulateErrors
+            ? `${base} ${t("(Simulated connection problems are on in Settings.)", "(সেটিংসে সংযোগ সমস্যা দেখানো চালু আছে।)")}`
+            : base,
         );
+      }
     } finally {
       if (id === token.current) setBusy(false);
     }
@@ -137,20 +213,35 @@ export function CheckCrop() {
           "A closer look. A clearer next step.",
           "কাছে থেকে দেখুন। পরবর্তী পদক্ষেপ জানুন।",
         )}
-        description={t(
-          "Start with a leaf. Explore what a crop check could tell you.",
-          "একটি পাতার ছবি দিয়ে ফসল যাচাইয়ের নমুনা দেখুন।",
-        )}
+        description={
+          live
+            ? t(
+                "Upload one leaf and get a model-based check, with guidance on what to do next.",
+                "একটি পাতার ছবি দিন। মডেল পরীক্ষা করে পরবর্তী করণীয় জানাবে।",
+              )
+            : t(
+                "Start with a leaf. Explore what a crop check could tell you.",
+                "একটি পাতার ছবি দিয়ে ফসল যাচাইয়ের নমুনা দেখুন।",
+              )
+        }
       >
         <div className="flex items-center gap-2">
-          <Demo>AI INFERENCE</Demo>
+          {live && !offline ? (
+            <LiveBadge>{t("SELF-HOSTED AI MODEL", "নিজস্ব AI মডেল")}</LiveBadge>
+          ) : (
+            <Demo>
+              {offline
+                ? t("SERVER OFFLINE · SAMPLES", "সার্ভার অফলাইন · নমুনা")
+                : t("DEMO MODE", "ডেমো মোড")}
+            </Demo>
+          )}
           <Link
             to="/app/models"
             className="btn outline"
             style={{ fontSize: "12px", padding: "5px 12px" }}
-            title={t("Upload and manage pretrained models", "মডেল আপলোড ও নিয়ন্ত্রণ")}
+            title={t("See the models, their data and accuracy", "মডেল, তার ডেটা ও নির্ভুলতা দেখুন")}
           >
-            {t("AI Models Admin ↗", "মডেল নিয়ন্ত্রণ ↗")}
+            {t("About the AI models ↗", "AI মডেল সম্পর্কে ↗")}
           </Link>
         </div>
       </PageHead>
@@ -173,13 +264,29 @@ export function CheckCrop() {
                 setResult(undefined);
               }}
             >
-              {CROPS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name[lang]}
-                </option>
-              ))}
+              {CROPS.map((c) => {
+                const covered = coverage.data?.find((x) => x.crop === c.id);
+                const noModel = coverageKnown && covered && !covered.supported;
+                return (
+                  <option key={c.id} value={c.id}>
+                    {c.name[lang]}
+                    {noModel ? ` — ${t("no AI model yet", "এখনো AI মডেল নেই")}` : ""}
+                  </option>
+                );
+              })}
             </select>
           </label>
+          {unsupportedCrop && (
+            <div className="notice-soft" role="note">
+              <AlertTriangle size={18} />
+              <p>
+                {t(
+                  "Ankur has no AI disease model for this crop yet. You can still upload a photo, but you will get advice to contact an agriculture officer, not a diagnosis.",
+                  "এই ফসলের জন্য অঙ্কুরের এখনো AI রোগ-মডেল নেই। ছবি দিতে পারবেন, কিন্তু রোগনির্ণয়ের বদলে কৃষি কর্মকর্তার সাথে যোগাযোগের পরামর্শ পাবেন।",
+                )}
+              </p>
+            </div>
+          )}
           <input
             ref={input}
             type="file"
@@ -283,17 +390,29 @@ export function CheckCrop() {
           >
             <ScanLine size={19} />
             {busy
-              ? t("Preparing your demo…", "ডেমো প্রস্তুত হচ্ছে…")
+              ? live
+                ? t("Analyzing…", "বিশ্লেষণ চলছে…")
+                : t("Preparing your demo…", "ডেমো প্রস্তুত হচ্ছে…")
               : t("Analyze Crop", "ফসল বিশ্লেষণ করুন")}
             <ArrowUpRight size={19} />
           </button>
           <p className="privacy-note">
             <ShieldCheck size={15} />
-            {getServiceMode() === "api"
+            {offline
               ? t(
-                  "Processed securely by self-hosted ONNX model. No paid external AI API.",
-                  "নিজস্ব হোস্টেড ONNX মডেলে নিরাপদ বিশ্লেষণ। কোনো পেইড AI এপিআই নেই।",
+                  "The AI server can't be reached right now. Results will be browser-made samples, and your photo stays on this device.",
+                  "AI সার্ভারে এখন সংযোগ নেই। ফলাফল ব্রাউজারে তৈরি নমুনা হবে এবং আপনার ছবি এই ডিভাইসেই থাকবে।",
                 )
+              : live
+              ? isAuthenticated
+                ? t(
+                    "Analysed on Ankur's own server, with no paid AI service. Your photo is saved in your account history; deleting your account removes it.",
+                    "অঙ্কুরের নিজস্ব সার্ভারে বিশ্লেষণ, কোনো পেইড AI সেবা ছাড়া। ছবি আপনার অ্যাকাউন্টের ইতিহাসে সংরক্ষিত থাকে; অ্যাকাউন্ট মুছলে ছবিও মুছে যায়।",
+                  )
+                : t(
+                    "Analysed on Ankur's own server, with no paid AI service. Your photo is deleted right after analysis.",
+                    "অঙ্কুরের নিজস্ব সার্ভারে বিশ্লেষণ, কোনো পেইড AI সেবা ছাড়া। বিশ্লেষণের পরপরই ছবি মুছে ফেলা হয়।",
+                  )
               : t(
                   "Your photo stays in your browser. No AI service is called.",
                   "ছবি আপনার ব্রাউজারেই থাকে। কোনো AI সেবা ব্যবহার হয় না।",
@@ -308,10 +427,15 @@ export function CheckCrop() {
               </div>
               <h2>{t("Getting the picture.", "ছবির ধারণা নেওয়া হচ্ছে।")}</h2>
               <p>
-                {t(
-                  "Preparing a demonstration, not a diagnosis.",
-                  "নমুনা তৈরি হচ্ছে, রোগনির্ণয় নয়।",
-                )}
+                {live
+                  ? t(
+                      "Running the model on your photo. The result is guidance, not a confirmed diagnosis.",
+                      "আপনার ছবিতে মডেল চালানো হচ্ছে। ফলাফল নির্দেশনা মাত্র, নিশ্চিত রোগনির্ণয় নয়।",
+                    )
+                  : t(
+                      "Preparing a demonstration, not a diagnosis.",
+                      "নমুনা তৈরি হচ্ছে, রোগনির্ণয় নয়।",
+                    )}
               </p>
               {ANALYSIS_STAGES.map((s, i) => (
                 <div
@@ -334,38 +458,100 @@ export function CheckCrop() {
             </div>
           ) : result ? (
             <div className="panel result-panel">
-              <div className="row between">
-                <h2>{result.isDemo ? t("Your sample result", "আপনার নমুনা ফলাফল") : t("Model Analysis Result", "মডেল বিশ্লেষণ ফলাফল")}</h2>
-                {result.isDemo ? <Demo /> : <span className="demo" style={{ background: "#e8f5e9", color: "#1b5e20", borderColor: "#a5d6a7" }}>AI MODEL · {result.model.name}</span>}
-              </div>
-              <div className="result-condition">
-                <span className="result-leaf">
-                  <Leaf size={30} />
-                </span>
-                <span className="small muted">
-                  {result.isDemo ? t("Illustrative condition", "উদাহরণ অবস্থা") : t("Detected plant condition", "সনাক্তকৃত উদ্ভিদের অবস্থা")}
-                </span>
-                <h2>{result.condition.name[lang]}</h2>
-                <span className="confidence">
-                  {Math.round(result.sampleConfidence * 100)}%{" "}
-                  {result.isDemo ? t("sample confidence", "নমুনা কনফিডেন্স") : t("model confidence", "মডেল কনফিডেন্স")}
-                </span>
-              </div>
-              {result.lowConfidence && (
-                <div className="caution" style={{ borderColor: "#fbc02d", background: "#fffde7" }}>
-                  <AlertTriangle size={20} />
-                  <p>
-                    {t(
-                      "Low confidence detection (<40%). Visual symptoms may be unclassified, mixed, or affected by lighting. Inspect leaf in daylight.",
-                      "কম কনফিডেন্স সনাক্তকরণ (<৪০%)। লক্ষণ স্পষ্ট নয় বা ছায়ার প্রভাব রয়েছে। দিনের আলোতে আবার পরীক্ষা করুন।",
+              {(() => {
+                const reason = result.lowConfidenceReason ?? null;
+                const abstained =
+                  !!reason && (ABSTAIN_REASONS as readonly string[]).includes(reason);
+                const noModel = reason === "unsupported_crop";
+                const showScore = !abstained && !noModel;
+                const copy = lowConfidenceCopy(result, t);
+                const alts = result.alternatives.filter(
+                  (a) => a.sampleConfidence > 0,
+                );
+                return (
+                  <>
+                    <div className="row between">
+                      <h2>
+                        {result.isDemo
+                          ? t("Your sample result", "আপনার নমুনা ফলাফল")
+                          : t("Model analysis result", "মডেল বিশ্লেষণ ফলাফল")}
+                      </h2>
+                      {result.isDemo ? (
+                        <Demo />
+                      ) : (
+                        <LiveBadge>AI MODEL · {result.model.name}</LiveBadge>
+                      )}
+                    </div>
+                    {result.isFallback && (
+                      <div className="notice-soft" role="alert">
+                        <AlertTriangle size={18} />
+                        <p>
+                          {t(
+                            "The AI server couldn't be reached, so this is a sample generated in your browser. It did not analyse your photo.",
+                            "AI সার্ভারে সংযোগ করা যায়নি, তাই এটি ব্রাউজারে তৈরি একটি নমুনা। এটি আপনার ছবি বিশ্লেষণ করেনি।",
+                          )}
+                        </p>
+                      </div>
                     )}
-                  </p>
-                </div>
-              )}
+                    <div className="result-condition">
+                      <span className="result-leaf">
+                        <Leaf size={30} />
+                      </span>
+                      <span className="small muted">
+                        {result.isDemo
+                          ? t("Illustrative condition", "উদাহরণ অবস্থা")
+                          : abstained || noModel
+                            ? t("Result", "ফলাফল")
+                            : t("Most likely condition", "সবচেয়ে সম্ভাব্য অবস্থা")}
+                      </span>
+                      <h2>{result.condition.name[lang]}</h2>
+                      {showScore && (
+                        <span className="confidence">
+                          {Math.round(result.sampleConfidence * 100)}%{" "}
+                          {result.isDemo
+                            ? t("sample confidence", "নমুনা কনফিডেন্স")
+                            : t("model confidence", "মডেল কনফিডেন্স")}
+                        </span>
+                      )}
+                    </div>
+                    {copy && (
+                      <div
+                        className="caution"
+                        style={{ borderColor: "#fbc02d", background: "#fffde7" }}
+                      >
+                        <AlertTriangle size={20} />
+                        <p>{copy}</p>
+                      </div>
+                    )}
+                    {alts.length > 0 && !result.isDemo && (
+                      <>
+                        <h3>
+                          {abstained
+                            ? t("Closest matches (not confirmed)", "কাছাকাছি মিল (নিশ্চিত নয়)")
+                            : t("Other possibilities", "অন্যান্য সম্ভাবনা")}
+                        </h3>
+                        <ul className="alt-list">
+                          {alts.map((a) => (
+                            <li key={a.condition.id}>
+                              <span>{a.condition.name[lang]}</span>
+                              <strong>{Math.round(a.sampleConfidence * 100)}%</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
               <div className="caution">
                 <AlertTriangle size={20} />
                 <p>
-                  {result.safetyNotice
+                  {isWithheld(result)
+                    ? t(
+                        "Guidance only, not a prescription. Consult an authorised agriculture (DAE) officer before applying any chemical.",
+                        "এটি শুধু নির্দেশনা, প্রেসক্রিপশন নয়। কোনো রাসায়নিক ব্যবহারের আগে অনুমোদিত কৃষি কর্মকর্তার পরামর্শ নিন।",
+                      )
+                    : result.safetyNotice
                     ? (lang === "bn"
                         ? "মডেলের ফলাফল প্রাথমিক ধারণা। এটি কোনো রাসায়নিক প্রেসক্রিপশন নয়। কীটনাশক বা সার ব্যবহারের পূর্বে স্থানীয় কৃষি কর্মকর্তার পরামর্শ নিন।"
                         : result.safetyNotice)
@@ -405,7 +591,7 @@ export function CheckCrop() {
                   onClick={() => {
                     void submitScanFeedback(result.id, false);
                     setFeedbackGiven(false);
-                    notify(t("Noted. Feedback saved for retraining.", "মতামত সংরক্ষিত হয়েছে।"));
+                    notify(t("Noted. Thank you, this helps us review the model.", "ধন্যবাদ। এটি মডেল পর্যালোচনায় সাহায্য করবে।"));
                   }}
                 >
                   👎 {t("Inaccurate", "ভুল")}
@@ -456,18 +642,46 @@ export function CheckCrop() {
             </div>
           )}
           <div className="supported">
-            <h3>{t("Demo classes for this crop", "এই ফসলের ডেমো শ্রেণি")}</h3>
-            <div>
-              {supportedClasses(crop).map((c) => (
-                <span key={c.en}>{c[lang]}</span>
-              ))}
-            </div>
-            <small>
-              {t(
-                "Planned model classes. No computer vision model is connected.",
-                "পরিকল্পিত মডেলের শ্রেণি। কোনো কম্পিউটার ভিশন মডেল যুক্ত নেই।",
-              )}
-            </small>
+            {coverageKnown ? (
+              <>
+                <h3>
+                  {t("What the model can recognise for this crop", "এই ফসলে মডেল যা চিনতে পারে")}
+                </h3>
+                <div>
+                  {cov?.supported && cov.classes.length ? (
+                    cov.classes.map((c) => <span key={c.en}>{c[lang]}</span>)
+                  ) : (
+                    <span>{t("No model for this crop yet", "এই ফসলের জন্য এখনো মডেল নেই")}</span>
+                  )}
+                </div>
+                <small>
+                  {t(
+                    "Conditions the model currently loaded on the server can report. Anything else shows as “no confident match”.",
+                    "সার্ভারে বর্তমানে থাকা মডেল যেসব অবস্থা জানাতে পারে। অন্য কিছু হলে “নিশ্চিত কোনো মিল নেই” দেখাবে।",
+                  )}
+                </small>
+              </>
+            ) : (
+              <>
+                <h3>{t("Demo classes for this crop", "এই ফসলের ডেমো শ্রেণি")}</h3>
+                <div>
+                  {supportedClasses(crop).map((c) => (
+                    <span key={c.en}>{c[lang]}</span>
+                  ))}
+                </div>
+                <small>
+                  {live
+                    ? t(
+                        "The server's model list isn't available right now, so these are sample classes for the demo.",
+                        "সার্ভারের মডেল তালিকা এখন পাওয়া যাচ্ছে না, তাই এগুলো ডেমোর নমুনা শ্রেণি।",
+                      )
+                    : t(
+                        "Sample classes for the offline demo. No computer vision model is used in Demo mode.",
+                        "অফলাইন ডেমোর নমুনা শ্রেণি। ডেমো মোডে কোনো কম্পিউটার ভিশন মডেল ব্যবহার হয় না।",
+                      )}
+                </small>
+              </>
+            )}
           </div>
         </section>
       </div>

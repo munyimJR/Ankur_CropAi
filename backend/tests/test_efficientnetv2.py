@@ -109,14 +109,22 @@ def test_5_rice_preserves_mobilenetv3(client):
     assert res["crop"] == "rice"
 
 def test_6_unsupported_crop_safety_handling(client, tmp_path):
-    """Verify unsupported crops (e.g. wheat, which is not in PlantVillage 14 crops) are handled safely."""
+    """Crops with no model (wheat, jute, mustard, tea) must not receive an invented diagnosis."""
     img_bytes = create_sample_leaf_bytes()
     test_img = tmp_path / "wheat_leaf.jpg"
     test_img.write_bytes(img_bytes)
 
     scan_wheat = inference_engine.predict(test_img, crop="wheat")
     assert scan_wheat.lowConfidence is True
-    assert "not in the PlantVillage 38-class" in scan_wheat.safetyNotice
+    assert scan_wheat.lowConfidenceReason == "unsupported_crop"
+    assert scan_wheat.condition.id == "crop_unsupported"
+    assert scan_wheat.model.name == "none"
+    assert scan_wheat.alternatives == []
+
+    for crop in ("jute", "mustard", "tea"):
+        r = client.post("/api/v1/crop-scans", files={"image": ("l.jpg", img_bytes, "image/jpeg")}, data={"crop": crop})
+        assert r.status_code == 200
+        assert r.json()["condition"]["id"] == "crop_unsupported"
 
 def test_7_model_registry_provenance_and_features(client):
     """Verify model registry returns verified provenance, accuracy, and 38 classes publicly."""
@@ -137,10 +145,10 @@ def test_7_model_registry_provenance_and_features(client):
     assert prov["macroF1"] == "~0.999"
     assert "14 crop species" in m["cropType"] or len(prov["supportedCrops"]) == 14
 
-def test_8_admin_access_control_polash_2002(client):
+def test_8_admin_access_control(client, admin_headers):
     """
-    Verify that AI model edit actions (activate, upload, delete) strictly require
-    admin credentials (username 'polash', password '2002'), and reject unauthorized calls.
+    Verify that AI model edit actions (activate, upload, delete) strictly require an
+    administrator, and reject anonymous and farmer calls.
     """
     # 1. Unauthenticated activate is rejected (401)
     r_unauth = client.post("/api/v1/models/plantvillage_efficientnetv2/activate?crop=potato")
@@ -149,14 +157,14 @@ def test_8_admin_access_control_polash_2002(client):
     # 2. Farmer login (non-admin) cannot activate (403)
     client.post("/api/v1/auth/register", json={
         "email": "farmer_test@ankur.ag",
-        "password": "farmerpass123",
+        "password": "farmerpass-123",
         "name": "Normal Farmer",
         "districtId": "dhaka",
         "areaUnit": "acre"
     })
     r_farmer_login = client.post("/api/v1/auth/login", json={
         "email": "farmer_test@ankur.ag",
-        "password": "farmerpass123"
+        "password": "farmerpass-123"
     })
     farmer_token = r_farmer_login.json()["accessToken"]
     r_forbidden = client.post(
@@ -165,17 +173,6 @@ def test_8_admin_access_control_polash_2002(client):
     )
     assert r_forbidden.status_code == 403
     assert "privileges required" in r_forbidden.json()["detail"].lower()
-
-    # 3. Admin login with polash / 2002 succeeds
-    r_admin_login = client.post("/api/v1/auth/login", json={
-        "email": "polash",
-        "password": "2002"
-    })
-    assert r_admin_login.status_code == 200
-    admin_data = r_admin_login.json()
-    assert admin_data["user"]["role"] == "admin"
-    admin_token = admin_data["accessToken"]
-    admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     # 4. Admin can activate
     r_admin_act = client.post(

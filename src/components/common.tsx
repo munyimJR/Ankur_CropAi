@@ -26,6 +26,30 @@ export function Demo({ children }: { children?: ReactNode }) {
     </span>
   );
 }
+/** Badge for data that really comes from a live source (weather, the AI model). */
+export function LiveBadge({ children }: { children?: ReactNode }) {
+  return (
+    <span className="demo live">
+      <span />
+      {children ?? "LIVE"}
+    </span>
+  );
+}
+/**
+ * One badge that tells the truth: sample data gets the amber "demo" badge, live data the green
+ * one. `isDemo` comes from the data itself, never from a hard-coded assumption.
+ */
+export function DataBadge({
+  isDemo,
+  live,
+  sample,
+}: {
+  isDemo: boolean;
+  live: ReactNode;
+  sample?: ReactNode;
+}) {
+  return isDemo ? <Demo>{sample}</Demo> : <LiveBadge>{live}</LiveBadge>;
+}
 export function PageHead({
   title,
   description,
@@ -79,7 +103,7 @@ export function LoadState({
       </button>
     </div>
   ) : (
-    <div className="skeleton" role="status" aria-label="Loading demo data">
+    <div className="skeleton" role="status" aria-label="Loading">
       <div />
       <div />
       <div />
@@ -179,7 +203,7 @@ export function Vegetation({
           <Leaf size={18} />
           {t("Vegetation overview", "গাছের স্বাস্থ্যের চিত্র")}
         </span>
-        <Demo />
+        <Demo>{t("SIMULATED", "নমুনা")}</Demo>
       </div>
       <div
         className="vegetation-grid"

@@ -1,6 +1,6 @@
 import { seeded, wait } from "@/lib/seeded";
-import { SERVICE_MODE } from "./config";
-import { apiFetch, maybeSimulateFailure } from "./http";
+import { getServiceMode } from "./config";
+import { apiFetch, getAuthToken, maybeSimulateFailure } from "./http";
 import type {
   Farm,
   FieldObservation,
@@ -9,8 +9,9 @@ import type {
 } from "./types";
 
 /**
- * Satellite vegetation index (NDVI-like) — DEMO generator.
- * FastAPI target: GET /v1/fields/{farmId}/vegetation?limit=6 → VegetationSnapshot[]
+ * Vegetation index (NDVI-like) — always a SIMULATION. There is no satellite pipeline on the
+ * server yet (the API only reports that Sentinel-2 credentials are not configured), so these
+ * grids are generated deterministically from the field id and clearly labelled as simulated.
  */
 const COLS = 14;
 const ROWS = 9;
@@ -70,8 +71,6 @@ export function buildSnapshots(
 }
 
 export async function getVegetation(farm: Farm): Promise<VegetationSnapshot[]> {
-  if (SERVICE_MODE === "api")
-    return apiFetch(`/v1/fields/${farm.id}/vegetation?limit=6`);
   await wait(450);
   maybeSimulateFailure();
   return buildSnapshots(farm);
@@ -91,8 +90,8 @@ export function buildObservations(
       date: s.date,
       kind: "satellite" as const,
       title: {
-        en: `Vegetation index ${s.meanIndex.toFixed(2)} (demo)`,
-        bn: `উদ্ভিদ সূচক ${s.meanIndex.toFixed(2)} (ডেমো)`,
+        en: `Vegetation index ${s.meanIndex.toFixed(2)} (simulated)`,
+        bn: `উদ্ভিদ সূচক ${s.meanIndex.toFixed(2)} (নমুনা)`,
       },
       detail:
         s.status === "healthy"
@@ -115,9 +114,50 @@ export function buildObservations(
   return obs;
 }
 
+/**
+ * True when the field lives on the server: API mode, a signed-in user, and not a sample
+ * field. Such fields keep their notes and observations in the database.
+ */
+export function isServerField(farm: Farm): boolean {
+  return getServiceMode() === "api" && !!getAuthToken() && !farm.sample;
+}
+
+/**
+ * Field history. Sample fields and signed-in users' fields read from the API; a guest's
+ * browser-only fields (unknown to the server) fall back to the generated demo history.
+ */
 export async function getObservations(farm: Farm): Promise<FieldObservation[]> {
-  if (SERVICE_MODE === "api")
-    return apiFetch(`/v1/fields/${farm.id}/observations`);
+  if (getServiceMode() === "api" && (farm.sample || isServerField(farm))) {
+    try {
+      return await apiFetch<FieldObservation[]>(
+        `/farms/${encodeURIComponent(farm.id)}/observations`,
+      );
+    } catch {
+      // Server unreachable: fall back to the generated history below.
+    }
+  }
   await wait(300);
   return buildObservations(farm, buildSnapshots(farm));
+}
+
+/** Save a free-text note on a server-side field. */
+export async function addServerNote(
+  farm: Farm,
+  text: string,
+): Promise<FieldObservation> {
+  return apiFetch<FieldObservation>(
+    `/farms/${encodeURIComponent(farm.id)}/observations`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        date: new Date().toISOString().slice(0, 10),
+        kind: "note",
+        // The API keeps a short title (<= 200 chars) and a longer detail (<= 1000).
+        titleEn: text.slice(0, 200),
+        titleBn: text.slice(0, 200),
+        ...(text.length > 200 ? { detailEn: text, detailBn: text } : {}),
+      }),
+    },
+  );
 }

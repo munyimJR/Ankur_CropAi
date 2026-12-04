@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parent.parent
 out=root/'public'/'photos'; out.mkdir(parents=True,exist_ok=True)
 items={'harvest':'Paddy Harvest 01.jpg','field':'A Farmer walking in paddy field.jpg','leaf':'Leafs of rice plant.jpg','village':'Farmers life in Bangladesh.jpg'}
 credits=json.loads((out/'credits.json').read_text(encoding='utf-8')) if (out/'credits.json').exists() else []
-session=requests.Session(); session.headers['User-Agent']='AgriPilotBD-Demo/1.0 (educational prototype)'
+session=requests.Session(); session.headers['User-Agent']='Ankur-Demo/1.1 (educational prototype)'
 for name,title in items.items():
     if (out/(name+'.webp')).exists():
         continue

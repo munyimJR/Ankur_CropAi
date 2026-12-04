@@ -31,6 +31,7 @@ import { useApp, useResource } from "../state";
 import {
   PageHead,
   Demo,
+  DataBadge,
   FarmSelect,
   LoadState,
   Empty,
@@ -107,7 +108,11 @@ export function Climate() {
               <div className="climate-current">
                 <div className="row between">
                   <span>{findDistrict(farm.districtId)[lang]}, Bangladesh</span>
-                  <Demo />
+                  <DataBadge
+                    isDemo={data.isDemo}
+                    live={t("LIVE · OPEN-METEO", "লাইভ · ওপেন-মেটিও")}
+                    sample={t("SAMPLE WEATHER", "নমুনা আবহাওয়া")}
+                  />
                 </div>
                 <div className="big-weather">
                   <CloudSun size={96} strokeWidth={1} />
@@ -115,7 +120,11 @@ export function Climate() {
                     <strong>
                       {data.current.tempC}°<small>C</small>
                     </strong>
-                    <p>{t("Sample conditions", "নমুনা আবহাওয়া")}</p>
+                    <p>
+                      {data.isDemo
+                        ? t("Sample conditions", "নমুনা আবহাওয়া")
+                        : t("Current conditions", "বর্তমান আবহাওয়া")}
+                    </p>
                   </div>
                 </div>
                 <div className="row weather-metrics">
@@ -139,7 +148,11 @@ export function Climate() {
               <div className="panel forecast-panel">
                 <div className="row between">
                   <h2>{t("The week ahead", "আগামী সপ্তাহ")}</h2>
-                  <Demo />
+                  <DataBadge
+                    isDemo={data.isDemo}
+                    live={t("LIVE FORECAST", "লাইভ পূর্বাভাস")}
+                    sample={t("SAMPLE FORECAST", "নমুনা পূর্বাভাস")}
+                  />
                 </div>
                 <div className="forecast-days">
                   {data.forecast.map((d, i) => (
@@ -213,7 +226,7 @@ export function Climate() {
               <div
                 className="chart"
                 role="img"
-                aria-label={`${metric} chart, ${period}, demo data`}
+                aria-label={`${metric} chart, ${period}${data?.isDemo ? ", sample data" : ""}`}
               >
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
@@ -291,7 +304,11 @@ export function Climate() {
               <section className="panel">
                 <div className="row between">
                   <h2>{t("Keep an eye on", "নজর রাখুন")}</h2>
-                  <Demo>EXAMPLE RISKS</Demo>
+                  <DataBadge
+                    isDemo={data.isDemo}
+                    live={t("FROM LIVE FORECAST", "লাইভ পূর্বাভাস থেকে")}
+                    sample={t("EXAMPLE RISKS", "উদাহরণ ঝুঁকি")}
+                  />
                 </div>
                 <div className="risk-list">
                   {data.risks.map((r) => (
@@ -681,7 +698,7 @@ export function Advisor() {
           "জিজ্ঞাসা করুন, জানুন, শুরুর ধারণা নিন।",
         )}
       >
-        <Demo>LOCAL DEMO RESPONSES</Demo>
+        <Demo>{t("RULE-BASED ANSWERS", "নিয়ম-ভিত্তিক উত্তর")}</Demo>
       </PageHead>
       <div className="advisor-layout">
         <section className="chat-panel">
@@ -731,7 +748,7 @@ export function Advisor() {
                       <div className="row">
                         <Sprout size={18} />
                         <strong>{m.reply.title}</strong>
-                        <Demo />
+                        <Demo>{t("RULE-BASED", "নিয়ম-ভিত্তিক")}</Demo>
                       </div>
                       <p>{m.reply.body}</p>
                       <ul>
@@ -844,8 +861,8 @@ export function Advisor() {
             </h3>
             <p>
               {t(
-                "Responses are authored demo content, not retrieved or reviewed by an agronomist. For authoritative information, visit:",
-                "উত্তরগুলো পূর্বলিখিত ডেমো, কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
+                "Answers come from a small hand-written knowledge base (keyword matching, not an AI chatbot) and have not been reviewed by an agronomist. For authoritative information, visit:",
+                "উত্তরগুলো ছোট একটি হাতে-লেখা তথ্যভান্ডার থেকে আসে (কিওয়ার্ড মেলানো, AI চ্যাটবট নয়) এবং কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
               )}
             </p>
             <a href="https://dae.gov.bd" target="_blank" rel="noreferrer">
@@ -856,8 +873,8 @@ export function Advisor() {
             </a>
             <small>
               {t(
-                "Reference organizations, not citations for demo replies.",
-                "প্রতিষ্ঠানের লিংক, ডেমো উত্তরের উদ্ধৃতি নয়।",
+                "Reference organizations, not citations for these answers.",
+                "প্রতিষ্ঠানের লিংক, এই উত্তরগুলোর উদ্ধৃতি নয়।",
               )}
             </small>
           </div>

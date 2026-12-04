@@ -1,7 +1,7 @@
 def test_farm_lifecycle(client):
     # 1. Register a user
     r_reg = client.post("/api/v1/auth/register", json={
-        "email": "farmer.farms@agripilot.bd",
+        "email": "farmer.farms@example.com",
         "password": "Password123!",
         "name": "Rahim Uddin",
         "districtId": "bogura",

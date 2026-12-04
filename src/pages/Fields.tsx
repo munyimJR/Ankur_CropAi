@@ -21,6 +21,7 @@ import { z } from "zod";
 import { useApp, useResource } from "../state";
 import {
   Demo,
+  DataBadge,
   PageHead,
   FarmSelect,
   Vegetation,
@@ -28,6 +29,7 @@ import {
   LoadState,
   Empty,
 } from "../components/common";
+import { describeError } from "../lib/errors";
 import {
   Dialog,
   DialogContent,
@@ -38,7 +40,11 @@ import {
 import { getClimate } from "../services/climate.service";
 import { createFarm } from "../services/farms.service";
 import { listActivity, logActivity } from "../services/activity.service";
-import { getObservations } from "../services/vegetation.service";
+import {
+  addServerNote,
+  getObservations,
+  isServerField,
+} from "../services/vegetation.service";
 import { CROPS, getCrop } from "../lib/crops";
 import { DISTRICTS, findDistrict } from "../lib/geo";
 import { readStored, writeStored } from "../lib/storage";
@@ -101,12 +107,16 @@ export function Dashboard() {
                   <ArrowUpRight size={18} />
                 </Link>
               </div>
-              <Demo>DEMO FIELD OVERVIEW</Demo>
+              {farm.sample && <Demo>{t("SAMPLE FIELD", "নমুনা জমি")}</Demo>}
             </div>
             <div className="weather-card">
               <div className="row between">
                 <h3>{t("Your weather", "আপনার আবহাওয়া")}</h3>
-                <Demo />
+                <DataBadge
+                  isDemo={weather.data?.isDemo ?? true}
+                  live={t("LIVE · OPEN-METEO", "লাইভ · ওপেন-মেটিও")}
+                  sample={t("SAMPLE WEATHER", "নমুনা আবহাওয়া")}
+                />
               </div>
               {weather.loading || weather.error ? (
                 <LoadState error={weather.error} retry={weather.retry} />
@@ -119,7 +129,11 @@ export function Dashboard() {
                         <strong>
                           {weather.data.current.tempC}°<span>C</span>
                         </strong>
-                        <p>{t("Sample conditions", "নমুনা আবহাওয়া")}</p>
+                        <p>
+                          {weather.data.isDemo
+                            ? t("Sample conditions", "নমুনা আবহাওয়া")
+                            : t("Current conditions", "বর্তমান আবহাওয়া")}
+                        </p>
                       </div>
                     </div>
                     <span className="small muted">
@@ -421,6 +435,8 @@ const notesSchema = z.record(
 function FieldDetail({ farm }: { farm: Farm }) {
   const { lang, t, notify } = useApp();
   const history = useResource(() => getObservations(farm), [farm.id]);
+  // Signed-in users' fields keep notes in the database; guests' notes stay in this browser.
+  const serverField = isServerField(farm);
   const [tab, setTab] = useState("overview"),
     [note, setNote] = useState("");
   const [notes, setNotes] = useState(() =>
@@ -438,7 +454,7 @@ function FieldDetail({ farm }: { farm: Farm }) {
             {t("acres", "একর")}
           </p>
         </div>
-        <Demo />
+        {farm.sample && <Demo>{t("SAMPLE FIELD", "নমুনা জমি")}</Demo>}
       </div>
       <div className="tabs" role="tablist" aria-label="Field view">
         {[
@@ -476,9 +492,25 @@ function FieldDetail({ farm }: { farm: Farm }) {
         <>
           <form
             className="note-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!note.trim()) return;
+              if (serverField) {
+                try {
+                  await addServerNote(farm, note.trim());
+                  setNote("");
+                  history.reload();
+                  logActivity("note", {
+                    en: `Observation added to ${farm.name}`,
+                    bn: `${farm.name}-এ পর্যবেক্ষণ যোগ হয়েছে`,
+                  });
+                  notify(t("Observation saved", "পর্যবেক্ষণ সংরক্ষিত"));
+                } catch (err) {
+                  const m = describeError(err);
+                  notify(t(m.en, m.bn));
+                }
+                return;
+              }
               const next = {
                 ...notes,
                 [farm.id]: [
@@ -524,7 +556,7 @@ function FieldDetail({ farm }: { farm: Farm }) {
               {t("Save observation", "পর্যবেক্ষণ সংরক্ষণ")}
             </button>
           </form>
-          {(notes[farm.id] ?? []).map((n, i) => (
+          {!serverField && (notes[farm.id] ?? []).map((n, i) => (
             <div className="history-row" key={i}>
               <NotebookPen size={18} />
               <div>
@@ -536,16 +568,21 @@ function FieldDetail({ farm }: { farm: Farm }) {
           {history.loading || history.error ? (
             <LoadState error={history.error} retry={history.retry} />
           ) : (
-            history.data?.map((h) => (
-              <div className="history-row" key={h.id}>
-                <Leaf size={18} />
-                <div>
-                  <strong>{h.title[lang]}</strong>
-                  <p>{h.detail?.[lang]}</p>
-                  <small>{h.date}</small>
+            history.data?.map((h) => {
+              const isNote = h.kind === "note";
+              return (
+                <div className="history-row" key={h.id}>
+                  {isNote ? <NotebookPen size={18} /> : <Leaf size={18} />}
+                  <div>
+                    <strong>
+                      {isNote ? (h.detail?.[lang] ?? h.title[lang]) : h.title[lang]}
+                    </strong>
+                    {!isNote && h.detail && <p>{h.detail[lang]}</p>}
+                    <small>{h.date}</small>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </>
       )}
@@ -553,7 +590,8 @@ function FieldDetail({ farm }: { farm: Farm }) {
   );
 }
 export function Fields() {
-  const { t, lang, farms, farm, select, loading, error, reload } = useApp();
+  const { t, lang, farms, farm, select, loading, error, reload, isAuthenticated } =
+    useApp();
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -618,10 +656,15 @@ export function Fields() {
                 </button>
               ))}
               <p className="small muted">
-                {t(
-                  "Your fields are saved in this browser. Photos are illustrative.",
-                  "এই ব্রাউজারে জমি সংরক্ষিত। ছবিগুলো উদাহরণ।",
-                )}
+                {isAuthenticated
+                  ? t(
+                      "Your fields are saved to your account. Photos are illustrative.",
+                      "আপনার জমি অ্যাকাউন্টে সংরক্ষিত। ছবিগুলো উদাহরণ।",
+                    )
+                  : t(
+                      "Your fields are saved in this browser. Sign in to keep them on your account. Photos are illustrative.",
+                      "এই ব্রাউজারে জমি সংরক্ষিত। অ্যাকাউন্টে রাখতে লগইন করুন। ছবিগুলো উদাহরণ।",
+                    )}
               </p>
             </section>
             <MapView farms={farms} selected={farm?.id} onSelect={select} />

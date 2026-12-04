@@ -19,9 +19,9 @@ describe("demo safety and data contracts", () => {
     });
   });
   it("recovers from corrupted and incorrectly shaped local data", () => {
-    memory.set("agripilot.v1.fields", "{broken");
+    memory.set("ankur.v1.fields", "{broken");
     expect(readStored("fields", z.array(z.string()), [])).toEqual([]);
-    memory.set("agripilot.v1.fields", "123");
+    memory.set("ankur.v1.fields", "123");
     expect(readStored("fields", z.array(z.string()), [])).toEqual([]);
   });
   it("persists valid local data", () => {

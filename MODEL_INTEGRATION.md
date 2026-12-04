@@ -1,18 +1,18 @@
-# AgriPilot BD — Computer Vision Model Integration & Provenance Guide
+# Ankur — Computer Vision Model Integration & Provenance Guide
 
-This document specifies the pretrained computer vision models, inference runtime, dataset provenance, preprocessing pipelines, and future model replacement procedures for AgriPilot BD.
+This document specifies the pretrained computer vision models, inference runtime, dataset provenance, preprocessing pipelines, and future model replacement procedures for Ankur.
 
 ---
 
 ## 1. Deployed Model Baseline
 
-AgriPilot BD deploys a modular, self-hosted, CPU-optimized **ONNX Runtime** inference engine. No paid commercial AI APIs (OpenAI, Gemini, Anthropic) are used for inference.
+Ankur deploys a modular, self-hosted, CPU-optimized **ONNX Runtime** inference engine. No paid commercial AI APIs (OpenAI, Gemini, Anthropic) are used for inference.
 
 ### Checkpoint A: Rice Leaf Disease Model (`rice_mobilenetv3`)
 - **Model Identifier:** `rice_mobilenetv3`
 - **Framework & Format:** ONNX Runtime (`.onnx`)
 - **Base Architecture:** MobileNetV3-Large-100
-- **Model File Size:** 16.3 MB
+- **Model File Size:** ~16 MB
 - **Source Repository:** Hugging Face (`Raiyan465/kom-bish-rice-leaf`)
 - **License:** Creative Commons Attribution 4.0 International (CC-BY 4.0)
 - **Training Dataset:** 
@@ -25,7 +25,6 @@ AgriPilot BD deploys a modular, self-hosted, CPU-optimized **ONNX Runtime** infe
   4. `other` — অনির্ধারিত বা মিশ্র লক্ষণ
 - **Input Dimensions:** `[1, 3, 224, 224]` (NCHW float32)
 - **Normalization:** ImageNet standard (Mean: `[0.485, 0.456, 0.406]`, Std: `[0.229, 0.224, 0.225]`)
-- **Measured CPU Latency:** ~35–55 ms per leaf scan on modern standard CPU.
 
 ---
 
@@ -43,7 +42,6 @@ AgriPilot BD deploys a modular, self-hosted, CPU-optimized **ONNX Runtime** infe
   - **Corn / Maize:** Common Rust (*Puccinia sorghi*), Northern Leaf Blight, Gray Leaf Spot, Healthy Foliage
   - **Bell Pepper:** Bacterial Spot, Healthy Foliage
 - **Input Dimensions:** `[1, 3, 224, 224]` (NCHW float32)
-- **Measured CPU Latency:** ~25–40 ms on modern standard CPU.
 
 ---
 
@@ -59,12 +57,11 @@ AgriPilot BD deploys a modular, self-hosted, CPU-optimized **ONNX Runtime** infe
 - **Source URL:** https://huggingface.co/BiernyVR/crop-disease-classifier
 - **License:** MIT License
 - **Training Dataset:** PlantVillage Benchmark Dataset (54,306 color photographs across 38 classes)
-- **Verified Evaluation Metrics:**
+- **Reported evaluation metrics (PlantVillage validation split, single leaves on plain backgrounds; real field-photo accuracy is lower and has not been measured):**
   - **Validation Accuracy:** **99.89%**
   - **Macro F1 Score:** **~0.999**
 - **Input Dimensions:** `[1, 3, 224, 224]` (NCHW float32)
 - **Output Tensor:** `logits: [1, 38]`
-- **Measured CPU Latency:** ~55–85 ms per inference scan on standard CPU.
 - **14 Supported Crop Species (38 Exact Classes):**
   1. **Apple (4 classes):** Apple Scab, Black Rot, Cedar Apple Rust, Healthy
   2. **Blueberry (1 class):** Healthy
@@ -89,79 +86,62 @@ AgriPilot BD deploys a modular, self-hosted, CPU-optimized **ONNX Runtime** infe
 
 ---
 
-## 2. Admin Access Control & User Transparency Model
+## 2. Latency
 
-To ensure enterprise-grade security and field accessibility:
+On a development laptop a full `POST /api/v1/crop-scans` (upload, decode, preprocess, inference,
+save) takes roughly 0.3 s for the rice model. Measure on your own hardware before quoting numbers.
 
-1. **User Visibility (View-Only Mode):**
-   - Ordinary farmers and guests can view all model names, architectures, tensor shapes, parameters (21.5M), accuracy benchmarks (99.89%), licenses, and the full list of 38 classes.
-   - Live test benchmarking is accessible so users can evaluate model latency and predictions on sample leaf photos.
+## 3. Access control
 
-2. **Admin-Only Model Management (Edit Access):**
-   - Uploading new ONNX checkpoints (`POST /api/v1/models/upload`), remapping active crop routes (`POST /api/v1/models/{id}/activate`), and deleting models (`DELETE /api/v1/models/{id}`) strictly require administrator authorization.
-   - Protected endpoints require a valid JWT token signed with `role: "admin"`.
-   - Default test credentials configured:
-     - **Admin Username:** `polash` (or `polash@ankur.ag`)
-     - **Admin Password:** `2002`
-   - In the frontend (`/app/models`), non-admin attempts to upload, remap, or delete present an intuitive Admin Sign-In modal with quick-fill support. Upon authentication, an admin badge appears, and all controls unlock seamlessly.
-   - Core baseline checkpoints (`rice_mobilenetv3`, `plantvillage_mobilenetv2`, `plantvillage_efficientnetv2`) are protected against accidental deletion by any user.
+- **Everyone** can view model names, architectures, classes, licences and the benchmark figures,
+  and can run a rate-limited test image through a model (`POST /api/v1/models/{id}/test`).
+- **Administrators only** can upload (`POST /api/v1/models/upload`), remap crops
+  (`POST /api/v1/models/{id}/activate?crop=...`) and delete (`DELETE /api/v1/models/{id}`).
+- The role is stored in the database and is not editable through the API. Create the first
+  administrator with `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `backend/.env`; there is no default account.
+- The three baseline models cannot be deleted or overwritten by an upload.
+- Uploads are staged and loaded by ONNX Runtime *before* anything is replaced, so a bad file never
+  destroys a working model. Model files are capped at 300 MB.
 
----
+## 4. Preprocessing, calibration and decision rules
 
-## 2. Preprocessing & Post-Processing Pipeline
+Implemented in `backend/app/services/inference_service.py` (`ModelSession`, `InferenceEngine`).
 
-The backend implements safe, deterministic image transformation via `InferenceEngine` (`backend/app/services/inference_service.py`):
+1. **Validation:** MIME type, an 8 MB cap, and the decoded image format (JPEG, PNG, WebP) are checked;
+   a pixel limit guards against decompression bombs. Signed-in users' photos are saved, guests' are
+   deleted right after inference.
+2. **Orientation and colour:** EXIF rotation is applied (phone photos), then converted to RGB.
+3. **Resize and crop:** the short side is resized to `input_size / crop_pct` with the model's
+   interpolation, then centre-cropped to `input_size` (rice model: `crop_pct 0.875`, bicubic).
+4. **Normalisation:** per-model `mean`/`std` from the model's config (ImageNet values by default).
+5. **Temperature scaling:** logits are divided by the model's `temperature` before softmax
+   (rice model: `0.6396`, a calibration value shipped in `rice_labels.json`).
+6. **Abstention:** a model with calibration values reports a disease only if its probability clears
+   the threshold for that class and the margin over the runner-up (`rice_labels.json`: `threshold 0.91`,
+   `blast_threshold 0.999`, `blb_threshold 0.955`, `margin 0.2`). The model's own `other` class also
+   abstains. These rules were applied from the *names* of the shipped values; if you know the exact
+   training-time semantics, adjust `ModelSession.decide`.
+7. **What an abstention looks like:** the condition is "No confident match" (no percentage is shown as
+   confidence), the closest named candidates are listed as unconfirmed alternatives, and the safety
+   notice says no diagnosis is shown.
+8. **Other low-confidence cases:** a score under 0.40 for the selected crop is treated as no confident
+   match; a confident match to a *different* crop (>= 0.60) is shown but flagged `crop_mismatch`; a crop
+   with no model returns `crop_unsupported` without running any model. `lowConfidenceReason` carries the
+   reason code.
+9. **Safety notice:** every result tells the farmer this is not a prescription and to consult an
+   authorised Department of Agricultural Extension officer before applying chemicals.
 
-1. **Validation:** Checks MIME type (`image/jpeg`, `image/png`, `image/webp`), enforces 8 MB size cap, and verifies PIL image integrity (preventing decompression bombs or corrupt headers).
-2. **Color Mode:** Converts RGBA, grayscale, or palette images into standard 3-channel RGB.
-3. **Aspect Ratio Preservation:** Center-crops the image to square before resizing to `(224, 224)` via bilinear interpolation.
-4. **Channel Normalization:** Translates pixel values to `[0.0, 1.0]` and applies standard ImageNet mean/standard deviation scaling:
-   $$\text{pixel}_{\text{norm}} = \frac{\frac{\text{pixel}}{255.0} - \text{mean}}{\text{std}}$$
-5. **Logit Evaluation & Softmax:** Computes normalized class probabilities:
-   $$P(C_i) = \frac{e^{z_i - \max(z)}}{\sum_j e^{z_j - \max(z)}}$$
-6. **Low-Confidence Safeguard:** If the maximum class probability is below 0.40 ($40\%$) or class is `other`, flags `lowConfidence = True`. The application explicitly warns the user that symptoms are uncertain and prompts daylight re-inspection rather than inventing a diagnosis.
-7. **Safety Notice Enforcement:** Every prediction response includes mandatory non-prescriptive wording directing the farmer to consult an authorized Department of Agricultural Extension (DAE) Sub-Assistant Agriculture Officer (SAAO) prior to applying chemical fungicides or pesticides.
+`GET /api/v1/crop-scans/coverage` lists, per crop, whether a model is active and which conditions it
+can report. The UI uses it to mark crops "no AI model yet" and to list what the model can recognise.
 
----
+## 5. Adding or replacing a model
 
-## 3. Future Model Replacement (Architectural Requirement)
+No code change is needed.
 
-The platform is designed for research extensibility. When your proprietary Bangladesh field dataset or fine-tuned model becomes available, you can deploy it without modifying the frontend.
+1. Export the checkpoint to ONNX with input `input` `[N,3,224,224]` and output `logits`.
+2. Prepare a labels file: `{"classes": ["a", "b", ...]}`, or an `id2label` map, or a plain JSON list.
+   Optionally add `temperature`, `mean`, `std`, `crop_pct`, `interpolation` and the calibration keys above.
+3. As an administrator, open **AI Models** in the app (or call `POST /api/v1/models/upload`) with the
+   `.onnx` file, labels and the crop to activate it for. ONNX Runtime must load it for the upload to succeed.
 
-### Procedure to Register and Activate a New Model:
-
-1. **Export Checkpoint to ONNX:**
-   ```python
-   import torch
-   # Example: Exporting your PyTorch model to ONNX
-   dummy_input = torch.randn(1, 3, 224, 224)
-   torch.onnx.export(
-       your_model,
-       dummy_input,
-       "backend/models_weights/your_custom_model.onnx",
-       input_names=["input"],
-       output_names=["logits"],
-       dynamic_axes={"input": {0: "batch_size"}, "logits": {0: "batch_size"}},
-       opset_version=17
-   )
-   ```
-
-2. **Place Artifacts in Models Directory:**
-   Copy the `.onnx` weights and a `labels.json` metadata file into `backend/models_weights/`.
-
-3. **Register in `InferenceEngine` (`backend/app/services/inference_service.py`):**
-   ```python
-   self.models["custom_bangladesh_rice_v2"] = ModelSession(
-       "custom_bangladesh_rice_v2",
-       settings.MODELS_DIR / "your_custom_model.onnx",
-       settings.MODELS_DIR / "labels.json"
-   )
-   ```
-
-4. **Activate Model Dynamically via API:**
-   Call the authenticated admin endpoint:
-   ```http
-   POST /api/v1/models/custom_bangladesh_rice_v2/activate?crop=rice
-   Authorization: Bearer <ADMIN_TOKEN>
-   ```
-   The backend switches the active model for `rice` instantly. The frontend continues to query `POST /api/v1/crop-scans` and automatically receives predictions from your newly trained model with updated version metadata.
+To change routing later: `POST /api/v1/models/{id}/activate?crop=rice` with an admin token.

@@ -144,10 +144,33 @@ class AdvisoryService:
             if matched:
                 break
 
-        if not matched:
-            matched = ADVISORY_KNOWLEDGE[0]
-
         is_bn = (lang == "bn")
+        if not matched:
+            # Do not pretend an unrelated topic answers the question.
+            return AdvisorReplyOut(
+                id=f"adv_{uuid.uuid4().hex[:8]}",
+                topic="unmatched",
+                title="আমার কাছে এই প্রশ্নের যাচাইকৃত উত্তর নেই" if is_bn else "No vetted answer for that question yet",
+                body=(
+                    "এই মুহূর্তে আমি শুধু সেচ ব্যবস্থাপনা, সার প্রয়োগ এবং পোকা দমন নিয়ে উত্তর দিতে পারি।"
+                    if is_bn else
+                    "Right now this knowledge base covers water management, fertilizer use and pest control only."
+                ),
+                bullets=[
+                    "ধানের জমিতে সেচ কীভাবে বাঁচাব?" if is_bn else "How do I save irrigation water in paddy?",
+                    "ইউরিয়া সার কখন দেব?" if is_bn else "When should I apply urea?",
+                    "কারেন্ট পোকা কীভাবে দমন করব?" if is_bn else "How do I manage brown planthopper?",
+                ],
+                caution=(
+                    "অন্য বিষয়ে স্থানীয় উপসহকারী কৃষি কর্মকর্তা বা কৃষি কল সেন্টারে (১৬১২৩) যোগাযোগ করুন।"
+                    if is_bn else
+                    "For other topics, contact your Sub-Assistant Agriculture Officer or the Krishi Call Center (16123)."
+                ),
+                followUps=[],
+                kind="general",
+                sourceCitations=[],
+                matched=False,
+            )
         title = matched["title"]["bn"] if is_bn else matched["title"]["en"]
         body = matched["body"]["bn"] if is_bn else matched["body"]["en"]
         bullets = matched["bullets"]["bn"] if is_bn else matched["bullets"]["en"]

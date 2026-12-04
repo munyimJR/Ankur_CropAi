@@ -5,15 +5,18 @@ import { logActivity } from "./activity.service";
 import type {
   CropAnalysisResult,
   CropCondition,
+  CropCoverage,
   CropId,
   LocalizedText,
 } from "./types";
 
 /**
  * Crop image analysis.
- * DEMO mode returns a deterministic sample result — it does NOT look at image content.
- * API mode: POST {API}/v1/vision/analyze  (multipart/form-data: image, crop, farm_id?)
- *           → CropAnalysisResult, served by a self-hosted computer-vision model.
+ * API mode: POST /crop-scans (multipart/form-data: image, crop, farm_id?) runs a self-hosted
+ *           ONNX computer-vision model and returns a CropAnalysisResult.
+ * DEMO mode (or an unreachable server) returns a deterministic sample result chosen from the
+ * file name and size. It does NOT look at the image, and is always flagged `isDemo`; when it
+ * replaces a failed server call it is also flagged `isFallback`.
  */
 
 export type AnalysisStage =
@@ -220,6 +223,26 @@ const GUIDANCE: Record<CropCondition["category"], LocalizedText[]> = {
       bn: "কোনো কীটনাশক বেছে নেওয়ার আগে পোকা নিশ্চিতভাবে শনাক্ত করুন।",
     },
   ],
+  viral: [
+    {
+      en: "Look for whiteflies or aphids, which spread viral diseases between plants.",
+      bn: "সাদা মাছি বা জাব পোকা আছে কিনা দেখুন; এরাই ভাইরাস ছড়ায়।",
+    },
+    {
+      en: "Get a confirmed identification from your agriculture officer before acting.",
+      bn: "ব্যবস্থা নেওয়ার আগে কৃষি কর্মকর্তার মাধ্যমে রোগ নিশ্চিত করুন।",
+    },
+  ],
+  unknown: [
+    {
+      en: "No diagnosis is shown. Photograph a single leaf in daylight and try again.",
+      bn: "কোনো রোগনির্ণয় দেখানো হয়নি। দিনের আলোতে একটি পাতার ছবি তুলে আবার চেষ্টা করুন।",
+    },
+    {
+      en: "If symptoms keep spreading, show a leaf to your agriculture officer or call 16123.",
+      bn: "লক্ষণ ছড়াতে থাকলে কৃষি কর্মকর্তাকে দেখান বা ১৬১২৩ নম্বরে ফোন করুন।",
+    },
+  ],
   nutrient: [
     {
       en: "Compare older and younger leaves — note where yellowing starts.",
@@ -238,6 +261,7 @@ export async function analyzeCropImage(
 ): Promise<CropAnalysisResult> {
   const v = validateImage(params.image);
   if (!v.ok) throw new ServiceError("invalid_input", v.reason);
+  let fellBack = false;
 
   if (getServiceMode() === "api") {
     onStage?.("upload");
@@ -247,6 +271,7 @@ export async function analyzeCropImage(
     if (params.farmId) form.append("farm_id", params.farmId);
     try {
       onStage?.("prepare");
+      onStage?.("inspect");
       const res = await apiFetch<CropAnalysisResult>(
         "/crop-scans",
         { method: "POST", body: form },
@@ -259,8 +284,11 @@ export async function analyzeCropImage(
       });
       return res;
     } catch (err) {
-      // If server unreachable, continue to fallback demo mode below
-      console.warn("API scan failed, using fallback demo inference:", err);
+      // Only an unreachable server falls back to a sample. If the server answered with a
+      // refusal (bad file, rate limit, no model...) the user must see that, not a fake result.
+      if (!(err instanceof ServiceError && err.unreachable)) throw err;
+      console.warn("AI server unreachable, showing a sample result instead:", err);
+      fellBack = true;
     }
   }
 
@@ -299,6 +327,7 @@ export async function analyzeCropImage(
     model: { name: "Demo sample generator", version: "phase-1", mode: "demo" },
     analyzedAt: new Date().toISOString(),
     isDemo: true,
+    isFallback: fellBack,
   };
   logActivity("scan", {
     en: `Crop check (demo): ${primary.name.en}`,
@@ -323,4 +352,26 @@ export async function submitScanFeedback(
       console.warn("Could not submit feedback to API:", e);
     }
   }
+}
+
+let coverageCache: Promise<CropCoverage[]> | null = null;
+
+/**
+ * Which crops the server can analyse and what it can recognise for each. Cached for the
+ * session; a failed request is not cached so the next call retries.
+ */
+export function fetchCropCoverage(): Promise<CropCoverage[]> {
+  if (!coverageCache) {
+    coverageCache = apiFetch<CropCoverage[]>("/crop-scans/coverage").catch(
+      (err) => {
+        coverageCache = null;
+        throw err;
+      },
+    );
+  }
+  return coverageCache;
+}
+
+export function resetCoverageCacheForTests() {
+  coverageCache = null;
 }

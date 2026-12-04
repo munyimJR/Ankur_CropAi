@@ -15,4 +15,6 @@ class CommodityPriceOut(BaseModel):
 class MarketOverviewOut(BaseModel):
     source: str
     updatedAt: str
+    isDemo: bool = True
+    disclaimer: str = ""
     commodities: List[CommodityPriceOut]

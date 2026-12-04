@@ -28,7 +28,7 @@ def test_models_registry(client):
     if isinstance(data, dict) and "activeMappings" in data:
         assert "rice" in data["activeMappings"]
 
-def test_model_testing_and_activation(client):
+def test_model_testing_and_activation(client, admin_headers):
     import io
     from PIL import Image
 
@@ -48,13 +48,23 @@ def test_model_testing_and_activation(client):
     r_unauth = client.post("/api/v1/models/rice_mobilenetv3/activate?crop=rice")
     assert r_unauth.status_code == 401
 
-    # Login as polash (admin)
-    r_login = client.post("/api/v1/auth/login", json={"email": "polash", "password": "2002"})
-    assert r_login.status_code == 200
-    token = r_login.json()["accessToken"]
-    headers = {"Authorization": f"Bearer {token}"}
-
-    # Activate model with admin authorization
-    r_act = client.post("/api/v1/models/rice_mobilenetv3/activate?crop=rice", headers=headers)
+    # Activate model with admin authorization (admin comes from ADMIN_EMAIL/ADMIN_PASSWORD)
+    r_act = client.post("/api/v1/models/rice_mobilenetv3/activate?crop=rice", headers=admin_headers)
     assert r_act.status_code == 200
     assert r_act.json()["activeMappings"]["rice"] == "rice_mobilenetv3"
+
+
+def test_unmatched_question_is_not_answered_with_an_unrelated_topic(client):
+    r = client.post("/api/v1/advisor/ask", json={"query": "What is the capital of France?", "lang": "en"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["matched"] is False
+    assert data["topic"] == "unmatched"
+    assert data["sourceCitations"] == []
+    assert "AWD" not in data["title"]
+
+
+def test_advisor_rejects_empty_and_oversized_questions(client):
+    assert client.post("/api/v1/advisor/ask", json={"query": ""}).status_code == 422
+    assert client.post("/api/v1/advisor/ask", json={"query": "x" * 501}).status_code == 422
+    assert client.post("/api/v1/advisor/ask", json={"query": "water", "lang": "fr"}).status_code == 422

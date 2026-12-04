@@ -1,132 +1,83 @@
-# AgriPilot BD — Deployment & Operational Guide
+# Ankur — Deployment & Operations
 
-This document covers local development, Docker deployment, production database configuration, and environment setup for AgriPilot BD.
-
----
-
-## 1. System Architecture
+## 1. Architecture
 
 ```mermaid
 flowchart TD
-    User["Farmer / Admin Browser"] -->|Vite / React SPA Port 5173| Frontend["Frontend UI (React + TS + Tailwind)"]
-    Frontend -->|JWT Auth Bearer / REST API| Backend["FastAPI Backend Service (Port 8000)"]
-    
-    subgraph "FastAPI Backend Service"
-        AuthRouter["Auth & Profile Router"]
-        FarmRouter["Farms & Crop Cycles Router"]
-        VisionRouter["Crop Guardian Vision Router"]
-        WeatherRouter["Weather & Risk Router"]
-        AdvisorRouter["Farm Advisor Router"]
-        ModelRegistry["Model Registry & Provenance"]
-        
-        VisionRouter --> ONNX["ONNX Runtime Engine (CPU / GPU)"]
-        WeatherRouter --> OpenMeteo["Open-Meteo Weather API"]
+    User["Browser"] -->|"React SPA"| Frontend["Vite build (static files)"]
+    Frontend -->|"/api/v1, Bearer token"| Backend["FastAPI (single worker)"]
+    subgraph Backend
+        Auth["Auth, profiles"]
+        Farms["Fields, notes, cycles"]
+        Vision["Crop scans -> ONNX Runtime (CPU)"]
+        Weather["Weather -> Open-Meteo"]
+        Registry["Model registry (admin)"]
     end
-    
-    Backend -->|SQLAlchemy / psycopg| Database[("PostgreSQL 16 + PostGIS / SQLite")]
-    Backend -->|Local / Object Storage| FileStorage[("Uploads Directory / S3 Bucket")]
+    Backend --> DB[("SQLite (dev) / Postgres")]
+    Backend --> Files[("uploads/ : signed-in users' photos only")]
 ```
 
----
+## 2. Local development
 
-## 2. Quick Start: Local Development
+See the README quick start. Settings come from `backend/.env` (template: `backend/.env.example`).
 
-### Prerequisites
-- Node.js 20+ and npm
-- Python 3.11+ (Python 3.12 / 3.13 supported)
+| Variable | Purpose |
+| --- | --- |
+| `ENVIRONMENT` | `development` (auto-creates a local signing key) or `production` (requires `SECRET_KEY`) |
+| `SECRET_KEY` | Token signing key. Required in production. |
+| `DATABASE_URL` | `sqlite:///./ankur.db` or `postgresql+psycopg://...` |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Optional bootstrap administrator. Both or neither. |
+| `CORS_ORIGINS` | JSON list of allowed browser origins. No wildcard. |
+| `RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS` | Abuse protection; enable the proxy flag only behind a trusted proxy |
+| `UPLOAD_DIR` | Where signed-in users' photos are stored (mount a volume here) |
 
-### Step 1: Start the FastAPI Backend
-```bash
-# Navigate to backend directory
-cd backend
+Frontend: `VITE_API_URL` overrides the default `/api/v1` (only needed when the API is on another origin).
 
-# Create and activate virtual environment (optional but recommended)
-python -m venv venv
-# On Windows:
-.\venv\Scripts\Activate.ps1
-# On macOS/Linux:
-source venv/bin/activate
+## 3. Production checklist
 
-# Install dependencies
-pip install -r requirements.txt
+1. Generate a signing key and set `ENVIRONMENT=production`:
+   `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Use Postgres (`DATABASE_URL`) and a persistent volume for `UPLOAD_DIR`.
+3. Set `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` once, then remove the password from the environment.
+4. Set `CORS_ORIGINS` to your real site origin(s).
+5. Serve over HTTPS. Behind a reverse proxy, set `TRUST_PROXY_HEADERS=true` so rate limits apply per client.
+6. **Run a single API worker.** Active-model routing and rate-limit counters live in process memory.
+7. Fetch the model files: `git lfs pull` (the `.onnx` files are stored in Git LFS).
 
-# Run backend development server
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-The FastAPI backend will start at:
-- **API Base:** `http://127.0.0.1:8000/api/v1`
-- **Interactive OpenAPI Documentation (Swagger):** `http://127.0.0.1:8000/docs`
-- **ReDoc Documentation:** `http://127.0.0.1:8000/redoc`
-- **Health Check:** `http://127.0.0.1:8000/health`
+If an older deployment ever created the published default accounts (`polash@ankur.ag`,
+`admin@ankur.ag`), they are disabled automatically on startup while they still use those passwords.
 
-### Step 2: Start the React Frontend
-In a new terminal window:
-```bash
-# In the root project directory:
-npm install
-npm run dev
-```
-The frontend is available at `http://127.0.0.1:5173/`. 
-Vite is preconfigured to proxy `/api` requests to `http://127.0.0.1:8000`.
+### Docker
 
----
-
-## 3. Docker & Docker Compose Deployment
-
-To run the complete production stack (PostgreSQL 16 with PostGIS extension + containerized FastAPI backend):
-
-```bash
-# Build and start services
-docker-compose up --build -d
-
-# Check service logs
-docker-compose logs -f api
-
-# Verify database health
-docker-compose ps
+```sh
+SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))") \
+POSTGRES_PASSWORD=choose-a-password \
+docker compose up --build -d
 ```
 
-The database initializes automatically with `database/schema.sql`, applying table structures, spatial indexes, and Row-Level Security policies.
+The compose file requires both variables and does not publish the database port. The Postgres path
+is **not covered by the automated tests** (they run on SQLite), so smoke-test it before relying on it.
+`database/schema.sql` is a design reference and is not loaded by the API.
 
----
+### Hosting notes
 
-## 4. Supabase & Production PostgreSQL Setup
+The API bundles roughly 100 MB of models plus ONNX Runtime and needs a writable disk for SQLite or
+uploads. That suits a container host (Render, Fly.io, Railway, Hugging Face Spaces) better than a
+serverless function. The static frontend can sit on any CDN. The existing `vercel.json` has not been
+verified against Vercel's function size and filesystem limits.
 
-If deploying to Supabase or managed PostgreSQL:
+## 4. Tests
 
-1. Connect to your Supabase project dashboard or execute `psql` against your database URL.
-2. Run the migration script located at `database/schema.sql`.
-3. In your server environment or `.env` file, configure `DATABASE_URL`:
-   ```bash
-   DATABASE_URL="postgresql+psycopg://postgres:[YOUR-PASSWORD]@db.[YOUR-PROJECT-REF].supabase.co:5432/postgres"
-   ```
-4. Row-Level Security (RLS) policies defined in `database/schema.sql` isolate user farms, boundaries, crop scans, and observations automatically.
-
----
-
-## 5. Automated Test Suites
-
-### Backend Unit & Integration Tests (pytest)
-```bash
-# Run all backend tests with verbose output:
-$env:PYTHONPATH="backend"; python -m pytest backend/tests -v
+```sh
+npm test && npm run build
+cd backend && python -m pytest tests
 ```
-Test suite coverage:
-- `test_auth.py`: User registration, password hashing, JWT creation, `/me` profile retrieval, duplicate prevention.
-- `test_farms.py`: Multi-tenant farm CRUD, coordinate resolution, crop cycle initialization.
-- `test_inference.py`: Image validation, ONNX Runtime inference execution, model provenance, and low-confidence flags.
-- `test_weather.py`: Open-Meteo live retrieval and agricultural risk calculation (Heavy rain, heat stress, fungal favorability, dry spell).
-- `test_advisory.py`: Deterministic bilingual knowledge retrieval with citations.
-- `test_models.py`: Model registry discovery and metadata inspection.
 
-### Frontend Unit & Component Tests (vitest)
-```bash
-npm test
-```
-Verifies storage persistence, authentication tokens, image upload limits, scenario projections, and Bengali translation topic matching.
+Backend tests use an in-memory database, a temporary upload directory, a fast password-hash setting
+and a configured test administrator, so they never touch your local data.
 
-### Frontend Production Build
-```bash
-npm run build
-```
-Type-checks with strict TypeScript (`tsc -b`) and builds production bundles into `dist/`.
+## 5. Operations
+
+- `GET /api/v1/health` returns 503 when the database is unreachable or no model loaded.
+- Photos of signed-in users are deleted when they delete their account. Guest photos are never kept.
+- Replace or add models through the admin panel or `POST /api/v1/models/upload` (see MODEL_INTEGRATION.md).
