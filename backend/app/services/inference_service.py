@@ -342,11 +342,12 @@ class ModelSession:
         exp = np.exp(logits - np.max(logits))
         return exp / np.sum(exp)
 
-    def predict_probs_many(self, tensors: np.ndarray, chunk: int = 16) -> np.ndarray:
+    def predict_probs_many(self, tensors: np.ndarray, chunk: Optional[int] = None) -> np.ndarray:
         """Temperature-scaled softmax for a batch (N,3,H,W) -> (N,classes), run in chunks so memory
         stays bounded. Falls back to one-by-one for models exported with a fixed batch size of 1."""
         if self.session is None:
             raise ModelUnavailableError(f"Model {self.model_id} is not loaded.")
+        chunk = max(1, chunk or settings.EXPLAIN_BATCH_SIZE)
         parts = []
         for i in range(0, len(tensors), chunk):
             part = tensors[i:i + chunk]

@@ -143,7 +143,9 @@ can report. The UI uses it to mark crops "no AI model yet" and to list what the 
 mean-coloured patch over the model's own input, re-runs the model in batches, and records how much the
 score of the explained class drops (`InferenceEngine.explain`). Cells whose cover hurts the score most are
 where the model found its evidence. About 49 forward passes: roughly 0.25 s for the rice model and 1 to 2 s
-for the multi-crop model on a laptop CPU.
+for the multi-crop model on a laptop CPU. The passes run in batches of `EXPLAIN_BATCH_SIZE` (default 4), which is what
+sets peak memory: on the multi-crop model batch 16 peaked about 320 MB above idle and batch 4 about 110 MB, with the
+same latency, so 4 is the default. Whole-server peak while serving explanations measured 345 MB (it was 557 MB at batch 16).
 
 - It needs only forward passes, so it works with ONNX Runtime. (Grad-CAM would need gradients.)
 - It explains the model, not the plant. A warm area means "the model relied on this", not "the disease is here".

@@ -3,6 +3,7 @@ import secrets
 from pathlib import Path
 from typing import List, Optional
 
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     # Abuse protection (in-memory, per process)
     RATE_LIMIT_ENABLED: bool = True
     TRUST_PROXY_HEADERS: bool = False  # honour X-Forwarded-For when behind a trusted proxy
+    # How many trusted proxies sit in front of the app. The client address is the entry that many
+    # places from the END of X-Forwarded-For: anything a client prepends is ignored. A wrong value is
+    # safe but unhelpful (limits would then apply per proxy address instead of per client).
+    TRUSTED_PROXY_HOPS: int = Field(1, ge=1, le=10)
 
     # CORS. Auth uses a Bearer header (no cookies), so credentials are not allowed.
     CORS_ORIGINS: List[str] = [
@@ -78,6 +83,10 @@ class Settings(BaseSettings):
     # non-leaf photos (a harvest scene, a landscape) were labelled with diseases at 0.42-0.56.
     # PlantVillage-trained models have no "not a leaf" class, so this is a blunt, conservative guard.
     LOW_CONFIDENCE_THRESHOLD: float = 0.60
+    # Occlusion explanations run 49 forward passes; the batch size sets peak memory, not speed.
+    # Measured on EfficientNetV2-S: batch 16 peaks ~320 MB above idle, batch 4 ~110 MB, with the
+    # same ~1.2 s latency. Raise it only on hosts with plenty of RAM.
+    EXPLAIN_BATCH_SIZE: int = 4
 
     # Weather & external cache
     WEATHER_CACHE_TTL_SECONDS: int = 3600  # 1 hour
@@ -105,6 +114,17 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _use_the_installed_postgres_driver(cls, value: str) -> str:
+        """Hosts (Render, Neon, Heroku...) hand out `postgres://` or `postgresql://` URLs, which
+        SQLAlchemy would send to psycopg2. This project installs psycopg 3."""
+        value = value.strip()
+        for scheme in ("postgres://", "postgresql://"):
+            if value.startswith(scheme):
+                return "postgresql+psycopg://" + value[len(scheme):]
+        return value
 
     @property
     def ai_enabled(self) -> bool:

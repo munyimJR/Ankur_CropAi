@@ -1,0 +1,54 @@
+# Render Blueprint: one web service that runs the whole app (web UI + API) from the root Dockerfile.
+#
+# STATUS: written from Render's Blueprint documentation as we understand it. It has NOT been validated
+# by Render and nothing has been deployed from here. In the Render dashboard choose New > Blueprint,
+# connect this repository and read the preview before applying; fix any field Render rejects.
+# DEPLOYMENT.md ("F. Render") explains each choice.
+#
+# Three things to confirm on Render first:
+#   1. Git LFS. The model weights are LFS files. If Render's build does not fetch them, the Docker build
+#      stops with "Model files are Git LFS pointers" (by design) instead of deploying a broken app.
+#      DEPLOYMENT.md lists fallbacks.
+#   2. Memory. Measured on a laptop: ~235 MB idle, ~345 MB peak while serving heatmap requests.
+#      "starter" is 512 MB, which should fit; choose "standard" (2 GB) for comfortable headroom.
+#   3. Persistence. A web service's disk is ephemeral. To keep accounts across deploys, create a Postgres
+#      database and add its connection string as DATABASE_URL in the dashboard (postgres:// and
+#      postgresql:// URLs are accepted). It is deliberately not listed below: an empty DATABASE_URL would
+#      override the image's default and point SQLite at a folder the container cannot write.
+services:
+  - type: web
+    name: ankur
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      # Generated once by Render. The container refuses to start without a SECRET_KEY.
+      - key: SECRET_KEY
+        generateValue: true
+      # Render's proxy sits in front of the app, so rate limits need the client address from
+      # X-Forwarded-For. One trusted hop is assumed; if limits seem to hit all visitors together,
+      # check Render's documentation for the real number of proxy hops and raise this.
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      # Prompted for in the dashboard; leave blank to skip. Never commit real values here.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: LOVABLE_API_KEY
+        sync: false
+    # Persistent disk (paid plans only), for SQLite and signed-in users' photos. Not enabled: Render
+    # mounts disks owned by root while the image runs as UID 1000, so writes may fail until the
+    # permissions are sorted out. A Postgres DATABASE_URL is the simpler way to persist accounts.
+    # disk:
+    #   name: ankur-data
+    #   mountPath: /app/data
+    #   sizeGB: 1
