@@ -14,8 +14,9 @@ climate risks, and general farming information in English and Bangla.
 Ankur pairs a React front end with a self-hosted FastAPI back end. The crop-disease check runs a
 real ONNX model; weather is live from Open-Meteo. Everything that is not real (vegetation map,
 yield insights, market prices, the rule-based advisor, alerts) is visibly labelled as simulated or
-sample. No paid AI services. Results are guidance, never a prescription; every result points to an
-agriculture officer.
+sample. No paid AI services are required: the one optional AI feature (the advisor's wording step) is off
+unless a gateway key is configured, and is boxed in by retrieval, source lists and guardrails. Results are
+guidance, never a prescription; every result points to an agriculture officer.
 
 ## Brand commitments
 

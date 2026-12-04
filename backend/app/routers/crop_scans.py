@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import re
@@ -5,6 +6,7 @@ import uuid
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -13,12 +15,13 @@ from app.models.crop_scan import CropScan, ScanFeedback
 from app.models.farm import Farm
 from app.models.observation import ActivityLog
 from app.models.user import User
-from app.ratelimit import scan_limiter
+from app.ratelimit import explain_limiter, scan_limiter
 from app.schemas.crop_scan import (
     AlternativePrediction,
     CropAnalysisResultOut,
     CropConditionSchema,
     CropCoverageOut,
+    ExplainOut,
     FeedbackCreate,
     FeedbackOut,
     ModelMetadataOut,
@@ -26,7 +29,12 @@ from app.schemas.crop_scan import (
 from app.schemas.observation import LocalizedText
 from app.security import get_current_user, get_optional_user
 from app.services.farm_access import get_accessible_farm
-from app.services.inference_service import CROP_NAMES, ModelUnavailableError, inference_engine
+from app.services.inference_service import (
+    CROP_NAMES,
+    ModelUnavailableError,
+    UnsupportedCropError,
+    inference_engine,
+)
 from app.services.uploads import validate_image_bytes
 
 logger = logging.getLogger(__name__)
@@ -57,6 +65,34 @@ def crop_coverage():
             classes=inference_engine.classes_for_crop(crop) if supported else [],
         ))
     return out
+
+
+@router.post("/crop-scans/explain", response_model=ExplainOut, dependencies=[Depends(explain_limiter)])
+def explain_crop_scan(
+    image: UploadFile = File(...),
+    crop: str = Form("rice", max_length=32),
+):
+    """Show where the model found its evidence (occlusion sensitivity). The photo is processed in
+    memory and never stored, for guests and signed-in users alike."""
+    crop = _clean_crop(crop)
+    data = image.file.read(settings.MAX_IMAGE_SIZE_BYTES + 1)
+    validated = validate_image_bytes(data, image.content_type)
+    try:
+        with Image.open(io.BytesIO(validated.data)) as img:
+            return inference_engine.explain(img, crop)
+    except UnsupportedCropError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No AI model for this crop yet, so there is nothing to explain.",
+        )
+    except ModelUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except Exception:
+        logger.exception("Explain error")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The explanation could not be completed. Please try another photo.",
+        )
 
 
 @router.post("/crop-scans", response_model=CropAnalysisResultOut, dependencies=[Depends(scan_limiter)])

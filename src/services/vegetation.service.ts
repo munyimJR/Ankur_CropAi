@@ -1,17 +1,19 @@
 import { seeded, wait } from "@/lib/seeded";
 import { getServiceMode } from "./config";
-import { apiFetch, getAuthToken, maybeSimulateFailure } from "./http";
+import { apiFetch, getAuthToken, maybeSimulateFailure, ServiceError } from "./http";
 import type {
   Farm,
   FieldObservation,
   HealthStatus,
+  SatelliteVegetation,
   VegetationSnapshot,
 } from "./types";
 
 /**
- * Vegetation index (NDVI-like) — always a SIMULATION. There is no satellite pipeline on the
- * server yet (the API only reports that Sentinel-2 credentials are not configured), so these
- * grids are generated deterministically from the field id and clearly labelled as simulated.
+ * Two sources of vegetation maps, never mixed up:
+ *  - getSatelliteVegetation(): REAL Sentinel-2 NDVI from the server (cloud-masked, last clear passes).
+ *  - buildSnapshots(): a SIMULATION generated from the field id, used only when the server is
+ *    unreachable or in Demo mode, and always labelled as simulated.
  */
 const COLS = 14;
 const ROWS = 9;
@@ -68,6 +70,21 @@ export function buildSnapshots(
     });
   }
   return snaps;
+}
+
+/**
+ * Real satellite greenness around the field. The field's coordinates are sent so that fields the
+ * server does not know (a guest's browser-only fields) still resolve.
+ */
+export async function getSatelliteVegetation(farm: Farm): Promise<SatelliteVegetation> {
+  if (getServiceMode() !== "api")
+    throw new ServiceError("unavailable", "Satellite data needs the live server");
+  const coords = `lat=${farm.lat.toFixed(4)}&lng=${farm.lng.toFixed(4)}`;
+  return apiFetch<SatelliteVegetation>(
+    `/farms/${encodeURIComponent(farm.id)}/vegetation?${coords}`,
+    {},
+    60000,
+  );
 }
 
 export async function getVegetation(farm: Farm): Promise<VegetationSnapshot[]> {

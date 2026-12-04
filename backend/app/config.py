@@ -70,18 +70,41 @@ class Settings(BaseSettings):
 
     # ML models
     MODELS_DIR: Path = BASE_DIR / "models_weights"
-    LOW_CONFIDENCE_THRESHOLD: float = 0.40
+    # Below this top-class probability the result is "no confident match". Raised from 0.40 after
+    # non-leaf photos (a harvest scene, a landscape) were labelled with diseases at 0.42-0.56.
+    # PlantVillage-trained models have no "not a leaf" class, so this is a blunt, conservative guard.
+    LOW_CONFIDENCE_THRESHOLD: float = 0.60
 
     # Weather & external cache
     WEATHER_CACHE_TTL_SECONDS: int = 3600  # 1 hour
     WEATHER_CACHE_MAX_ENTRIES: int = 512
     OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1"
 
+    # Optional AI advisor. Without LOVABLE_API_KEY the advisor stays rule-based (retrieval only).
+    # With it, answers are written by a model reached through Lovable's AI gateway, but only from
+    # retrieved knowledge-base passages. The key is server-side only and is never sent to browsers.
+    LOVABLE_API_KEY: Optional[str] = None
+    AI_GATEWAY_BASE_URL: str = "https://ai.gateway.lovable.dev/v1"
+    ADVISOR_MODEL: str = "google/gemini-3.7-flash"
+    ADVISOR_TIMEOUT_SECONDS: float = 20.0
+    ADVISOR_MAX_AI_CALLS_PER_DAY: int = 300  # hard cap on gateway calls (credits)
+
+    # Satellite vegetation: Sentinel-2 L2A through Microsoft Planetary Computer (anonymous).
+    STAC_API_URL: str = "https://planetarycomputer.microsoft.com/api/stac/v1"
+    PC_DATA_API_URL: str = "https://planetarycomputer.microsoft.com/api/data/v1"
+    VEGETATION_CACHE_TTL_SECONDS: int = 6 * 3600
+    VEGETATION_CACHE_MAX_ENTRIES: int = 256
+    VEGETATION_LOOKBACK_DAYS: int = 75
+
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def ai_enabled(self) -> bool:
+        return bool((self.LOVABLE_API_KEY or "").strip())
 
     @property
     def is_production(self) -> bool:

@@ -58,6 +58,34 @@ export interface FieldObservation {
   detail?: LocalizedText;
 }
 
+/** One cloud-masked Sentinel-2 pass over the area around a field (GET /farms/{id}/vegetation). */
+export interface SatelliteScene {
+  date: string;
+  sceneId: string;
+  meanIndex: number;
+  cover: "dense" | "moderate" | "sparse" | "bare";
+  /** Row-major NDVI; null = cloud, shadow, water or no data. */
+  grid: (number | null)[][];
+  clearFraction: number;
+  sceneCloudCover: number;
+}
+
+export interface SatelliteVegetation {
+  farmId: string;
+  status: "ok" | "no_clear_scenes";
+  isDemo: boolean;
+  source: string;
+  attribution: string;
+  resolutionMeters: number;
+  areaMeters: number;
+  center: { lat: number; lng: number };
+  bbox: number[];
+  trend: "rising" | "falling" | "steady" | "unknown";
+  /** Oldest to newest. */
+  snapshots: SatelliteScene[];
+  note: string;
+}
+
 export type WeatherCondition = "sunny" | "partly" | "cloudy" | "rain" | "storm";
 
 export interface CurrentWeather {
@@ -130,6 +158,24 @@ export const ABSTAIN_REASONS: readonly LowConfidenceReason[] = [
   "low_score",
 ];
 
+/** Occlusion-sensitivity map from POST /crop-scans/explain: where the model found its evidence. */
+export interface CropExplanation {
+  crop: CropId;
+  modelId: string;
+  target: CropCondition;
+  targetScore: number;
+  /** True when `target` is only the closest candidate, not a reported diagnosis. */
+  abstained: boolean;
+  method: "occlusion";
+  gridSize: number;
+  /** Row-major, 0..1. 1 = covering this area lowers the model's score the most. */
+  grid: number[][];
+  peakDrop: number;
+  diffuse: boolean;
+  /** Fraction of the photo's short side the grid covers (a centred square). */
+  cropFraction: number;
+}
+
 export interface CropCoverage {
   crop: CropId;
   supported: boolean;
@@ -199,6 +245,23 @@ export interface AdvisorReply {
   sourceCitations?: string[] | undefined;
   /** False when the knowledge base had no topic for the question. */
   matched?: boolean | undefined;
+  /**
+   * "ai": written by a model, only from the cited knowledge-base passages.
+   * "kb": a knowledge-base entry as written. "local": the offline fallback inside the app.
+   */
+  mode?: "ai" | "kb" | "local" | undefined;
+  /** Why the AI step was not used (no_credits, rate_limited, timeout, ...), if it was expected. */
+  aiStatus?: string | null | undefined;
+  usedPassages?: string[] | undefined;
+}
+
+export interface AdvisorStatus {
+  aiEnabled: boolean;
+  mode: "ai" | "kb";
+  model?: string | null | undefined;
+  knowledgeEntries: number;
+  reviewed: boolean;
+  note: string;
 }
 
 export type NotificationKind = "weather" | "crop" | "field" | "system";

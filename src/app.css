@@ -3685,3 +3685,145 @@ th {
 .notice-soft p {
   margin: 0;
 }
+
+.advisor-bubble .sources {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.advisor-bubble .sources summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #35502f;
+}
+.advisor-bubble .sources ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #52604f;
+}
+
+/* "Where the model looked" */
+.evidence {
+  margin: 1rem 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid #e3e9dc;
+}
+.evidence-map {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+.evidence-map canvas {
+  width: min(100%, 320px);
+  aspect-ratio: 1;
+  border-radius: 14px;
+  background: #e8eee1;
+}
+.evidence-map figcaption p {
+  margin: 4px 0;
+}
+.evidence-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #52604f;
+  flex-wrap: wrap;
+}
+.evidence-legend i {
+  width: 90px;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(255, 220, 30, 0.15), #ffb41e, #ff3c1e);
+}
+
+/* Real satellite map */
+.sat-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: #f7f9f3;
+  border-radius: 16px;
+}
+.sat-card p {
+  margin: 0;
+}
+.sat-map {
+  display: grid;
+  gap: 1px;
+  width: min(100%, 360px);
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+  margin: 4px auto;
+}
+.sat-map > span {
+  min-height: 0;
+}
+.sat-map > span.masked,
+.sat-masked b {
+  background: repeating-linear-gradient(45deg, #dfe2da 0 4px, #eef0ea 4px 8px);
+}
+.sat-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #52604f;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.sat-legend i {
+  width: 110px;
+  height: 8px;
+  border-radius: 4px;
+}
+.sat-masked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+}
+.sat-masked b {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.sat-summary {
+  font-size: 15px;
+}
+.sat-trend {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  height: 92px;
+}
+.sat-trend button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  padding: 2px;
+}
+.sat-trend button[aria-pressed="true"] {
+  border-color: #397d5c;
+  background: #fff;
+}
+.sat-trend button span {
+  width: 70%;
+  max-width: 34px;
+  border-radius: 5px 5px 2px 2px;
+  min-height: 3px;
+}
+.sat-trend small {
+  font-size: 11px;
+  color: #52604f;
+}

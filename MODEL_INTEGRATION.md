@@ -124,17 +124,38 @@ Implemented in `backend/app/services/inference_service.py` (`ModelSession`, `Inf
 7. **What an abstention looks like:** the condition is "No confident match" (no percentage is shown as
    confidence), the closest named candidates are listed as unconfirmed alternatives, and the safety
    notice says no diagnosis is shown.
-8. **Other low-confidence cases:** a score under 0.40 for the selected crop is treated as no confident
+8. **Other low-confidence cases:** a score under 0.60 (`LOW_CONFIDENCE_THRESHOLD`) for the selected crop is treated as no confident
    match; a confident match to a *different* crop (>= 0.60) is shown but flagged `crop_mismatch`; a crop
    with no model returns `crop_unsupported` without running any model. `lowConfidenceReason` carries the
    reason code.
+   Known limit: these models have no "not a leaf" class, so a non-leaf photo can still score high for some
+   disease (a village scene scored 0.89 as strawberry leaf scorch, flagged only as `crop_mismatch`). The
+   threshold is a blunt guard, not an out-of-distribution detector.
 9. **Safety notice:** every result tells the farmer this is not a prescription and to consult an
    authorised Department of Agricultural Extension officer before applying chemicals.
 
 `GET /api/v1/crop-scans/coverage` lists, per crop, whether a model is active and which conditions it
 can report. The UI uses it to mark crops "no AI model yet" and to list what the model can recognise.
 
-## 5. Adding or replacing a model
+## 5. "Where the model looked" (occlusion sensitivity)
+
+`POST /api/v1/crop-scans/explain` (image + crop) returns an 8x8 map. The server slides a 2x2-cell,
+mean-coloured patch over the model's own input, re-runs the model in batches, and records how much the
+score of the explained class drops (`InferenceEngine.explain`). Cells whose cover hurts the score most are
+where the model found its evidence. About 49 forward passes: roughly 0.25 s for the rice model and 1 to 2 s
+for the multi-crop model on a laptop CPU.
+
+- It needs only forward passes, so it works with ONNX Runtime. (Grad-CAM would need gradients.)
+- It explains the model, not the plant. A warm area means "the model relied on this", not "the disease is here".
+- It explains the class that was reported; for a "no confident match" result it explains the closest candidate
+  and says so (the UI only offers the map for reported conditions).
+- `diffuse: true` means no single area changed the score by 5 points or more; the UI says so instead of
+  drawing a misleading hot spot. `cropFraction` tells the client which centred square of the photo the grid covers.
+- Photos are processed in memory and never stored.
+- Verified with a planted-evidence test (a model whose score depends on one known region) and on the real models
+  for shape and speed. It has not been checked on a confidently diagnosed field photo.
+
+## 6. Adding or replacing a model
 
 No code change is needed.
 

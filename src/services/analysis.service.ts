@@ -6,6 +6,7 @@ import type {
   CropAnalysisResult,
   CropCondition,
   CropCoverage,
+  CropExplanation,
   CropId,
   LocalizedText,
 } from "./types";
@@ -374,4 +375,27 @@ export function fetchCropCoverage(): Promise<CropCoverage[]> {
 
 export function resetCoverageCacheForTests() {
   coverageCache = null;
+}
+
+/**
+ * Ask the server where the model found its evidence. The photo is sent again, processed in
+ * memory and not stored. Only available with a live server: there is nothing to explain in
+ * Demo mode, because Demo results do not come from a model.
+ */
+export async function explainCropImage(params: {
+  image: File;
+  crop: CropId;
+}): Promise<CropExplanation> {
+  const v = validateImage(params.image);
+  if (!v.ok) throw new ServiceError("invalid_input", v.reason);
+  if (getServiceMode() !== "api")
+    throw new ServiceError("unavailable", "Explanations need the live AI server");
+  const form = new FormData();
+  form.append("image", params.image);
+  form.append("crop", params.crop);
+  return apiFetch<CropExplanation>(
+    "/crop-scans/explain",
+    { method: "POST", body: form },
+    60000,
+  );
 }

@@ -165,6 +165,18 @@ def test_confident_match_to_a_different_crop_is_flagged(monkeypatch, leaf):
     assert "late blight" in res.condition.name.en.lower()
 
 
+def test_a_middling_score_is_withheld_rather_than_shown_as_a_diagnosis(monkeypatch, leaf):
+    """Non-leaf photos were being labelled with diseases at 0.42-0.56; those must not be reported."""
+    _patch_probs(monkeypatch, {EFF: _effnet_probs({"Tomato___Late_blight": 0.50, "Tomato___Early_blight": 0.20})})
+    res = inference_engine.predict(leaf, "tomato")
+    assert res.condition.id == "crop_unclassified" and res.lowConfidenceReason == "low_score"
+    assert res.alternatives[0].condition.id == "cond_tomato_late_blight"  # still offered as unconfirmed
+
+    _patch_probs(monkeypatch, {EFF: _effnet_probs({"Tomato___Late_blight": 0.80, "Tomato___Early_blight": 0.10})})
+    shown = inference_engine.predict(leaf, "tomato")
+    assert shown.lowConfidence is False and "late blight" in shown.condition.name.en.lower()
+
+
 # --------------------------------------------------------------------------- coverage API
 def test_coverage_endpoint_reflects_real_models(client):
     r = client.get(f"{API}/crop-scans/coverage")

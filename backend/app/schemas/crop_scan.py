@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -45,6 +45,22 @@ class CropAnalysisResultOut(BaseModel):
     lowConfidence: bool = False
     # model_other | below_threshold | ambiguous | low_score | crop_mismatch | unsupported_crop
     lowConfidenceReason: Optional[str] = None
+
+
+class ExplainOut(BaseModel):
+    """Occlusion-sensitivity map: where the model found the evidence for one class."""
+
+    crop: str
+    modelId: str
+    target: CropConditionSchema  # the class that was explained
+    targetScore: float           # the model's probability for that class on the original photo
+    abstained: bool              # True: target is only the closest candidate, not a reported diagnosis
+    method: Literal["occlusion"] = "occlusion"
+    gridSize: int
+    grid: List[List[float]]      # row-major, 0..1 (1 = covering this area lowers the score the most)
+    peakDrop: float              # largest score drop caused by covering one area (0..1)
+    diffuse: bool                # True when no single area mattered much
+    cropFraction: float          # fraction of the photo's short side the grid covers (centred square)
 
 
 class CropCoverageOut(BaseModel):
