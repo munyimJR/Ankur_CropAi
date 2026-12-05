@@ -1,9 +1,21 @@
 import { z } from "zod";
 import { readStored, writeStored } from "@/lib/storage";
-import { newId } from "./http";
+import { getServiceMode } from "./config";
+import { apiFetch, getAuthToken, newId } from "./http";
 import type { ActivityItem, LocalizedText } from "./types";
 
+/**
+ * "Recent activity" shows only things that really happened.
+ *
+ *  - Signed in, live mode: the server keeps the person's activity (fields added, leaves checked, notes
+ *    written, advisor questions asked) and this reads it back. Nothing is written on the device.
+ *  - A guest, or Offline Demo mode: only what that person did on this device, kept locally.
+ *
+ * There are no placeholder entries. A new account sees an empty feed.
+ */
+
 const KEY = "activity";
+const MAX_LOCAL = 25;
 const schema = z.array(
   z.object({
     id: z.string(),
@@ -13,48 +25,39 @@ const schema = z.array(
   }),
 );
 
-function defaults(): ActivityItem[] {
-  const now = Date.now();
-  return [
-    {
-      id: "act_seed_1",
-      at: new Date(now - 1000 * 60 * 60 * 5).toISOString(),
-      kind: "note",
-      text: {
-        en: "Satellite pass added for Aman paddy (demo)",
-        bn: "আমন ধানের জমির স্যাটেলাইট চিত্র যোগ হয়েছে (ডেমো)",
-      },
-    },
-    {
-      id: "act_seed_2",
-      at: new Date(now - 1000 * 60 * 60 * 26).toISOString(),
-      kind: "alert",
-      text: {
-        en: "Rain advisory reviewed for Munshiganj",
-        bn: "মুন্সিগঞ্জের বৃষ্টি সতর্কতা দেখা হয়েছে",
-      },
-    },
-    {
-      id: "act_seed_3",
-      at: new Date(now - 1000 * 60 * 60 * 72).toISOString(),
-      kind: "farm",
-      text: {
-        en: "Mustard — north block registered",
-        bn: "সরিষা — উত্তরের খণ্ড নিবন্ধিত হয়েছে",
-      },
-    },
-  ];
+/** Older versions pre-filled the device's feed with three invented entries; never show those. */
+const isLegacyPlaceholder = (item: ActivityItem) => item.id.startsWith("act_seed_");
+
+function serverKeepsActivity(): boolean {
+  return getServiceMode() === "api" && !!getAuthToken();
 }
 
-export function listActivity(): ActivityItem[] {
-  return readStored(KEY, schema, defaults());
+/** What this device has recorded (a guest's own actions). */
+export function listLocalActivity(): ActivityItem[] {
+  return readStored(KEY, schema, []).filter((item) => !isLegacyPlaceholder(item));
 }
 
+interface ServerActivity {
+  id: string;
+  at: string;
+  kind: ActivityItem["kind"];
+  text: LocalizedText;
+}
+
+/** The feed to show, newest first. Rejects when a signed-in person's feed cannot be fetched. */
+export async function loadActivity(limit = 10): Promise<ActivityItem[]> {
+  if (!serverKeepsActivity()) return listLocalActivity().slice(0, limit);
+  const rows = await apiFetch<ServerActivity[]>(`/activity?limit=${limit}`);
+  return rows.map(({ id, at, kind, text }) => ({ id, at, kind, text }));
+}
+
+/** Record something the person just did. A no-op when the server is already recording it. */
 export function logActivity(kind: ActivityItem["kind"], text: LocalizedText) {
+  if (serverKeepsActivity()) return;
   const items = [
     { id: newId("act"), at: new Date().toISOString(), kind, text },
-    ...listActivity(),
-  ].slice(0, 25);
+    ...listLocalActivity(),
+  ].slice(0, MAX_LOCAL);
   writeStored(KEY, items);
   if (typeof window !== "undefined")
     window.dispatchEvent(new Event("ankur:activity"));

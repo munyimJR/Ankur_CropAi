@@ -22,7 +22,6 @@ import {
   Menu,
   X,
   UserRound,
-  CheckCheck,
   Cpu,
 } from "lucide-react";
 import {
@@ -36,7 +35,7 @@ import { Brand, Demo, FarmSelect, PageHead } from "./components/common";
 import { useApp } from "./state";
 import { getServiceMode, setServiceMode } from "./services/config";
 import { useConnection } from "./services/status";
-import * as notifications from "./services/notifications.service";
+import { useAlerts } from "./lib/useAlerts";
 import { Landing } from "./pages/Landing";
 // The landing page and app shell load first; every screen behind them is fetched on demand.
 const Dashboard = lazy(() =>
@@ -56,6 +55,9 @@ const YieldInsights = lazy(() =>
 );
 const Advisor = lazy(() =>
   import("./pages/Insights").then((m) => ({ default: m.Advisor })),
+);
+const Alerts = lazy(() =>
+  import("./pages/Alerts").then((m) => ({ default: m.Alerts })),
 );
 const AdminModels = lazy(() =>
   import("./pages/AdminModels").then((m) => ({ default: m.AdminModels })),
@@ -78,10 +80,13 @@ function Shell() {
     updateProfile,
     notify,
     reload,
+    farms,
     user,
     isAuthenticated,
     login,
     register,
+    demoAvailable,
+    loginAsDemo,
     logout,
     deleteAccount,
   } = useApp();
@@ -97,13 +102,10 @@ function Shell() {
   const [serviceMode, setServiceModeState] = useState(getServiceMode());
   const connection = useConnection();
   const loc = useLocation();
-  const [alertCount, setAlertCount] = useState(0);
+  const { unreadCount: alertCount } = useAlerts(farms);
   useEffect(() => {
     setMore(false);
     window.scrollTo(0, 0);
-    setAlertCount(
-      notifications.listNotifications().filter((n) => !n.read).length,
-    );
     document.title = `${nav.find((n) => n[0] === loc.pathname)?.[1] ?? "Alerts"} · Ankur · Growing with you.`;
   }, [loc.pathname]);
   function openSettings() {
@@ -235,6 +237,26 @@ function Shell() {
           </div>
         </header>
         <main id="main" className="app-main">
+          {user?.isDemo && (
+            <div className="demo-banner" role="note">
+              <span>
+                {t(
+                  "You're in a demo account. Its fields and notes are made up, and the account is deleted automatically.",
+                  "আপনি ডেমো অ্যাকাউন্টে আছেন। এর জমি ও নোট কাল্পনিক, আর অ্যাকাউন্টটি নিজে থেকেই মুছে যায়।",
+                )}
+              </span>
+              <button
+                type="button"
+                className="text-button"
+                onClick={async () => {
+                  await deleteAccount();
+                  notify(t("Demo account removed", "ডেমো অ্যাকাউন্ট মুছে ফেলা হয়েছে"));
+                }}
+              >
+                {t("Leave demo", "ডেমো ছাড়ুন")}
+              </button>
+            </div>
+          )}
           <Suspense
             fallback={
               <div className="skeleton" role="status">
@@ -256,8 +278,8 @@ function Shell() {
           <Demo>
             {serviceMode === "api"
               ? t(
-                  "Weather & crop AI are live · yield, prices & alerts are samples",
-                  "আবহাওয়া ও ফসল AI লাইভ · ফলন, দাম ও সতর্কতা নমুনা",
+                  "Weather, alerts & crop AI are live · yield & prices are samples",
+                  "আবহাওয়া, সতর্কতা ও ফসল AI লাইভ · ফলন ও দাম নমুনা",
                 )
               : t("ALL INSIGHTS ARE DEMONSTRATIONS", "সব বিশ্লেষণ ডেমো")}
           </Demo>
@@ -448,6 +470,36 @@ function Shell() {
             </form>
           )}
 
+          {authTab === "login" && !isAuthenticated && demoAvailable && (
+            <div className="demo-login">
+              <button
+                type="button"
+                className="btn lime full"
+                disabled={authLoading}
+                onClick={async () => {
+                  setAuthLoading(true);
+                  setAuthError("");
+                  const res = await loginAsDemo();
+                  setAuthLoading(false);
+                  if (res.ok) {
+                    setSettings(false);
+                    notify(t("Welcome! This is a demo farmer account.", "স্বাগতম! এটি একটি ডেমো কৃষক অ্যাকাউন্ট।"));
+                  } else {
+                    setAuthError(t(res.error.en, res.error.bn));
+                  }
+                }}
+              >
+                {t("Try as demo farmer", "ডেমো কৃষক হিসেবে দেখুন")}
+              </button>
+              <p className="muted">
+                {t(
+                  "One click, no sign-up: a throwaway account with made-up fields and notes.",
+                  "এক ক্লিকে, নিবন্ধন ছাড়াই: কাল্পনিক জমি ও নোটসহ একটি সাময়িক অ্যাকাউন্ট।",
+                )}
+              </p>
+            </div>
+          )}
+
           {authTab === "login" && !isAuthenticated && (
             <form
               onSubmit={async (e) => {
@@ -627,68 +679,6 @@ function Shell() {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-export function Alerts() {
-  const { t, lang, notify } = useApp();
-  const [items, setItems] = useState(notifications.listNotifications);
-  return (
-    <>
-      <PageHead
-        title={t("Your farm, in the loop.", "আপনার জমির খবর।")}
-        description={t(
-          "A few things worth your attention. All alerts are examples.",
-          "আপনার নজর দেওয়ার কিছু বিষয়। সব সতর্কতা নমুনা।",
-        )}
-      >
-        <button
-          className="btn"
-          onClick={() => {
-            notifications.markAllRead();
-            setItems(notifications.listNotifications());
-            notify(t("All alerts marked as read", "সব সতর্কতা পড়া হয়েছে"));
-          }}
-        >
-          <CheckCheck size={18} />
-          {t("Mark all read", "সব পড়া হয়েছে")}
-        </button>
-      </PageHead>
-      <div className="panel alert-list">
-        {items.map((n) => (
-          <article key={n.id} className={n.read ? "read" : ""}>
-            <div className="alert-icon">
-              <Bell size={20} />
-            </div>
-            <div>
-              <div className="row">
-                <h3>{n.title[lang]}</h3>
-                <Demo />
-              </div>
-              <p>{n.body[lang]}</p>
-              <div className="row">
-                <Link to={n.href} onClick={() => notifications.markRead(n.id)}>
-                  {t("View details", "বিস্তারিত দেখুন")}{" "}
-                  <ArrowUpRight size={15} />
-                </Link>
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    n.read
-                      ? notifications.markUnread(n.id)
-                      : notifications.markRead(n.id);
-                    setItems(notifications.listNotifications());
-                  }}
-                >
-                  {n.read
-                    ? t("Mark unread", "না-পড়া করুন")
-                    : t("Mark read", "পড়া হয়েছে")}
-                </button>
-              </div>
-            </div>
-          </article>
-        ))}
-      </div>
-    </>
   );
 }
 export default function App() {

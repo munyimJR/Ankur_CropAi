@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="t d">
+  <title id="t">Ankur architecture</title>
+  <desc id="d">A farmer's phone talks to one Ankur server container that runs crop-disease models, an advisor, weather alerts and satellite vegetation; the server calls Open-Meteo, Microsoft Planetary Computer and an optional AI gateway, and the browser uses its own speech services for voice.</desc>
+  <style>
+    text { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; fill: #103C30; }
+    .title { font-size: 44px; font-weight: 700; }
+    .sub { font-size: 22px; fill: #4c5f55; }
+    .h { font-size: 23px; font-weight: 700; }
+    .t { font-size: 16px; fill: #33473d; }
+    .b { font-weight: 700; }
+    .tag { font-size: 14px; font-weight: 700; letter-spacing: .04em; }
+    .card { fill: #ffffff; stroke: #cfd9c4; stroke-width: 2; }
+    .zone { fill: #eef3e6; stroke: #b9c9a8; stroke-width: 2; }
+    .ext { fill: #fbf6e6; stroke: #e0cf98; stroke-width: 2; }
+    .live { fill: #2f7d4f; }
+    .opt { fill: #8a6a1c; }
+    .arrow { stroke: #103C30; stroke-width: 3; fill: none; marker-end: url(#a); }
+    .dash { stroke: #8a6a1c; stroke-width: 3; fill: none; stroke-dasharray: 9 7; marker-end: url(#b); }
+    .band { fill: #103C30; }
+    .bandt { font-size: 19px; fill: #e8f5cf; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#103C30"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8a6a1c"/></marker>
+  </defs>
+
+  <rect width="1600" height="900" fill="#f7f9f2"/>
+  <text x="60" y="78" class="title">Ankur: how it works</text>
+  <text x="60" y="116" class="sub">One container. No per-scan AI bill. Every number says where it came from.</text>
+
+  <!-- Farmer -->
+  <rect x="60" y="170" width="310" height="570" rx="22" class="card"/>
+  <text x="86" y="214" class="h">Phone or laptop</text>
+  <text x="86" y="262" class="t">Web app in English and Bangla</text>
+  <text x="86" y="312" class="t">Photo of a leaf</text>
+  <text x="86" y="346" class="t">Ask aloud, hear the answer</text>
+  <text x="86" y="370" class="t">(browser speech: Chrome, Edge)</text>
+  <text x="86" y="420" class="t">Weather alerts for each field</text>
+  <text x="86" y="470" class="t">Try as demo farmer:</text>
+  <text x="86" y="494" class="t">one click, no sign-up</text>
+  <rect x="86" y="560" width="258" height="66" rx="12" fill="#e7f0d6"/>
+  <text x="104" y="590" class="t">Mic audio goes to the</text>
+  <text x="104" y="614" class="t">browser vendor, not to us</text>
+
+  <!-- Server -->
+  <rect x="470" y="150" width="720" height="610" rx="26" class="zone"/>
+  <text x="500" y="196" class="h">Ankur server: one container (FastAPI)</text>
+  <text x="500" y="226" class="t">Serves the web app and the API. SQLite or Postgres. Rate limited.</text>
+
+  <rect x="500" y="250" width="320" height="150" rx="16" class="card"/>
+  <text x="520" y="286" class="h">Crop-disease check</text>
+  <text x="520" y="316" class="t">ONNX models run on a CPU:</text>
+  <text x="520" y="339" class="t">rice, plus a multi-crop model</text>
+  <text x="520" y="362" class="t">(potato, tomato, maize).</text>
+  <text x="520" y="385" class="t">Abstains when unsure.</text>
+
+  <rect x="840" y="250" width="320" height="150" rx="16" class="card"/>
+  <text x="860" y="286" class="h">Where the model looked</text>
+  <text x="860" y="316" class="t">Occlusion map: hide a patch,</text>
+  <text x="860" y="339" class="t">watch the score drop. Shows</text>
+  <text x="860" y="362" class="t">what the model relied on,</text>
+  <text x="860" y="385" class="t">not where disease is.</text>
+
+  <rect x="500" y="420" width="320" height="150" rx="16" class="card"/>
+  <text x="520" y="456" class="h">Farm advisor</text>
+  <text x="520" y="486" class="t">Bilingual knowledge base +</text>
+  <text x="520" y="509" class="t">retrieval. Optional AI wording,</text>
+  <text x="520" y="532" class="t">only from passages found.</text>
+  <text x="520" y="555" class="t">Lists sources. Can decline.</text>
+
+  <rect x="840" y="420" width="320" height="150" rx="16" class="card"/>
+  <text x="860" y="456" class="h">Weather and alerts</text>
+  <text x="860" y="486" class="t">Risk levels from the live</text>
+  <text x="860" y="509" class="t">forecast: heavy rain, heat,</text>
+  <text x="860" y="532" class="t">fungal conditions, dry spell.</text>
+  <text x="860" y="555" class="t">Alerts are never invented.</text>
+
+  <rect x="500" y="590" width="320" height="150" rx="16" class="card"/>
+  <text x="520" y="626" class="h">Satellite vegetation</text>
+  <text x="520" y="656" class="t">Sentinel-2 greenness (NDVI),</text>
+  <text x="520" y="679" class="t">10 m pixels, cloud-masked.</text>
+  <text x="520" y="702" class="t">The area, not a field boundary.</text>
+
+  <rect x="840" y="590" width="320" height="150" rx="16" class="card"/>
+  <text x="860" y="626" class="h">Accounts and fields</text>
+  <text x="860" y="656" class="t">Hashed passwords, owner-only</text>
+  <text x="860" y="679" class="t">data. Throwaway demo accounts</text>
+  <text x="860" y="702" class="t">that expire on their own.</text>
+
+  <!-- External -->
+  <rect x="1280" y="170" width="280" height="570" rx="22" class="ext"/>
+  <text x="1304" y="214" class="h">Outside services</text>
+
+  <text x="1304" y="262" class="t b">Open-Meteo</text>
+  <text x="1304" y="286" class="t">Live weather, CC BY 4.0</text>
+  <text x="1304" y="310" class="tag live">LIVE</text>
+
+  <text x="1304" y="364" class="t b">Planetary Computer</text>
+  <text x="1304" y="388" class="t">Sentinel-2 imagery,</text>
+  <text x="1304" y="412" class="t">no account needed</text>
+  <text x="1304" y="436" class="tag live">LIVE</text>
+
+  <text x="1304" y="490" class="t b">Lovable AI gateway</text>
+  <text x="1304" y="514" class="t">Optional. Key stays on</text>
+  <text x="1304" y="538" class="t">the server, daily cap.</text>
+  <text x="1304" y="562" class="tag opt">OFF UNLESS A KEY IS SET</text>
+
+  <text x="1304" y="616" class="t b">Browser speech</text>
+  <text x="1304" y="640" class="t">Google, Microsoft or Apple</text>
+  <text x="1304" y="664" class="tag opt">RUNS IN THE BROWSER</text>
+
+  <!-- Arrows -->
+  <path class="arrow" d="M372 400 H468"/>
+  <path class="arrow" d="M468 480 H372"/>
+  <path class="arrow" d="M1192 286 H1278"/>
+  <path class="arrow" d="M1192 400 H1278"/>
+  <path class="dash" d="M1192 526 H1278"/>
+  <path class="dash" d="M346 600 C 640 850, 1000 850, 1278 652"/>
+  <text x="560" y="818" class="t" style="fill:#8a6a1c">Voice recognition runs in the browser's own speech service</text>
+
+  <!-- Honest strip -->
+  <rect x="0" y="862" width="1600" height="38" class="band"/>
+  <text x="60" y="887" class="bandt">Honest by design: live vs sample is labelled · abstains instead of guessing · 99.89% is lab accuracy, field accuracy is not yet measured · advisor not yet agronomist-reviewed</text>
+</svg>

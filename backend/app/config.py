@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: Optional[str] = None
     ADMIN_NAME: str = "Ankur Administrator"
 
+    # One-click "demo farmer" (POST /auth/demo): a throwaway account with fictional fields and notes, for
+    # judges and live demos. Unset means on in development and OFF in production, so a real deployment
+    # never offers it by accident; set DEMO_LOGIN_ENABLED=true to offer it on a showcase deployment.
+    DEMO_LOGIN_ENABLED: Optional[bool] = None
+    DEMO_ACCOUNT_TTL_HOURS: int = Field(24, ge=1, le=168)  # demo accounts are deleted after this long
+    DEMO_MAX_ACCOUNTS: int = Field(300, ge=1, le=5000)  # oldest are removed first once this many exist
+    # Optional photos (with a manifest.json) that are really analysed by the model and added to a demo
+    # account's scan history. Without them the demo account simply has no scans.
+    DEMO_LEAVES_DIR: Path = BASE_DIR / "app" / "data" / "demo_leaves"
+
     # Abuse protection (in-memory, per process)
     RATE_LIMIT_ENABLED: bool = True
     TRUST_PROXY_HEADERS: bool = False  # honour X-Forwarded-For when behind a trusted proxy
@@ -133,6 +143,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT.strip().lower() == "production"
+
+    @property
+    def demo_login_enabled(self) -> bool:
+        if self.DEMO_LOGIN_ENABLED is not None:
+            return self.DEMO_LOGIN_ENABLED
+        return not self.is_production
 
 
 def _resolve_secret_key(current: Settings) -> str:

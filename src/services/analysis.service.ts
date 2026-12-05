@@ -399,3 +399,12 @@ export async function explainCropImage(params: {
     60000,
   );
 }
+
+/**
+ * A field's recent checks (newest first, at most 20), as the server saved them. Only meaningful for
+ * a signed-in person with a real field; anything else returns nothing, never a made-up history.
+ */
+export async function fetchFarmScans(farmId: string): Promise<CropAnalysisResult[]> {
+  if (getServiceMode() !== "api") return [];
+  return apiFetch<CropAnalysisResult[]>(`/farms/${encodeURIComponent(farmId)}/crop-scans`);
+}

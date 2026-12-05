@@ -253,6 +253,9 @@ export interface AdvisorReply {
   /** Why the AI step was not used (no_credits, rate_limited, timeout, ...), if it was expected. */
   aiStatus?: string | null | undefined;
   usedPassages?: string[] | undefined;
+  /** True only when every knowledge-base entry the answer rests on was signed off by a named reviewer. */
+  reviewed?: boolean | undefined;
+  reviewedBy?: string[] | undefined;
 }
 
 export interface AdvisorStatus {
@@ -260,27 +263,11 @@ export interface AdvisorStatus {
   mode: "ai" | "kb";
   model?: string | null | undefined;
   knowledgeEntries: number;
+  /** True only when every entry was signed off by a named reviewer. */
   reviewed: boolean;
+  reviewedEntries?: number | undefined;
+  reviewers?: string[] | undefined;
   note: string;
-}
-
-export type NotificationKind = "weather" | "crop" | "field" | "system";
-
-export interface AppNotification {
-  id: string;
-  kind: NotificationKind;
-  severity: "info" | "watch" | "warning";
-  title: LocalizedText;
-  body: LocalizedText;
-  createdAt: string;
-  href:
-    | "/app"
-    | "/app/fields"
-    | "/app/check"
-    | "/app/climate"
-    | "/app/yield"
-    | "/app/advisor";
-  read: boolean;
 }
 
 export interface ActivityItem {

@@ -87,6 +87,8 @@ class RateLimiter:
 # Per-IP limits used as route dependencies
 login_limiter = RateLimiter(30, 300, "login attempts")
 register_limiter = RateLimiter(10, 3600, "registrations")
+# Generous: a venue's shared Wi-Fi puts every judge behind one address.
+demo_limiter = RateLimiter(60, 3600, "demo sessions")
 scan_limiter = RateLimiter(30, 60, "scan requests")
 # Per-account failed-login budget (counted only on failures)
 login_failures = RateLimiter(8, 900, "failed sign-ins for this account")
@@ -98,6 +100,7 @@ explain_limiter = RateLimiter(10, 60, "explanation requests")
 ALL_LIMITERS = (
     login_limiter,
     register_limiter,
+    demo_limiter,
     scan_limiter,
     login_failures,
     advisor_limiter,

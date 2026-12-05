@@ -7,7 +7,7 @@ import type { Farm } from "../services/types";
 import { buildSnapshots } from "../services/vegetation.service";
 export function Brand() {
   return (
-    <Link className="brand" to="/" aria-label="Ankur — Growing with you.">
+    <Link className="brand" to="/">
       <span className="brand-icon">
         <Sprout size={25} />
       </span>
@@ -144,20 +144,23 @@ export function MapView({
       <div className="map-label">
         <MapPin size={16} /> Bangladesh <Demo>SCHEMATIC</Demo>
       </div>
+      {/* A group, not an image: the markers inside are buttons, and an image may not contain any. */}
       <svg
         viewBox="-45 -15 500 620"
-        role="img"
+        role="group"
         aria-label="Bangladesh district locator with approximate demo farm locations"
       >
         <path d={BD_PATH} fill="#cddbc7" stroke="#91ae98" strokeWidth="1.5" />
         {farms.map((f) => {
           const p = project(f.lat, f.lng);
+          const district = findDistrict(f.districtId)[lang];
           return (
             <g
               key={f.id}
               role="button"
               tabIndex={0}
-              aria-label={`Select ${f.name}`}
+              // The visible text is the district's name, so the spoken name must contain it.
+              aria-label={lang === "bn" ? `${district}: ${f.nameBn ?? f.name} বেছে নিন` : `${district}: select ${f.name}`}
               onClick={() => onSelect(f.id)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -177,7 +180,7 @@ export function MapView({
                 strokeWidth="3"
               />
               <text x={p.x + 17} y={p.y + 5} fontSize="14" fill="#103C30">
-                {findDistrict(f.districtId)[lang]}
+                {district}
               </text>
             </g>
           );

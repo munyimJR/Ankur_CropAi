@@ -31,6 +31,9 @@ class AdvisorReplyOut(BaseModel):
     aiStatus: Optional[str] = None
     # Knowledge-base entry ids the answer is based on.
     usedPassages: List[str] = []
+    # True only when EVERY entry the answer rests on has been reviewed by a named person.
+    reviewed: bool = False
+    reviewedBy: List[str] = []
 
 
 class AdvisorStatusOut(BaseModel):
@@ -38,5 +41,8 @@ class AdvisorStatusOut(BaseModel):
     mode: Literal["ai", "kb"]
     model: Optional[str] = None
     knowledgeEntries: int
+    # True only when every entry has been reviewed by a named person.
     reviewed: bool
+    reviewedEntries: int = 0
+    reviewers: List[str] = []
     note: str

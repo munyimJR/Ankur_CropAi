@@ -13,7 +13,6 @@ from app.config import settings
 from app.database import get_db
 from app.models.crop_scan import CropScan, ScanFeedback
 from app.models.farm import Farm
-from app.models.observation import ActivityLog
 from app.models.user import User
 from app.ratelimit import explain_limiter, scan_limiter
 from app.schemas.crop_scan import (
@@ -35,6 +34,8 @@ from app.services.inference_service import (
     UnsupportedCropError,
     inference_engine,
 )
+from app.services.activity import record_activity
+from app.services.scan_records import save_scan, scan_activity_text
 from app.services.uploads import validate_image_bytes
 
 logger = logging.getLogger(__name__)
@@ -140,42 +141,25 @@ def analyze_crop_scan(
         saved_path.unlink(missing_ok=True)
         stored_path = ""
 
-    db.add(CropScan(
-        id=result.id,
+    save_scan(
+        db,
+        result,
+        crop=crop,
         user_id=current_user.id if current_user else None,
         farm_id=linked_farm_id,
-        crop=crop,
         image_path=stored_path,
-        original_filename=None,
-        file_size_bytes=len(validated.data),
-        predicted_class=result.condition.name.en,
-        predicted_class_bn=result.condition.name.bn,
-        condition_id=result.condition.id,
-        category=result.condition.category,
-        confidence=result.sampleConfidence,
-        severity=result.severity,
-        guidance_json=json.dumps([g.model_dump() for g in result.guidance], ensure_ascii=False),
-        # A dict (not a bare list) so the low-confidence flag survives a reload. Rows written by
-        # older versions hold a bare list and are still readable.
-        alternatives_json=json.dumps({
-            "alternatives": [a.model_dump() for a in result.alternatives],
-            "lowConfidence": result.lowConfidence,
-            "reason": result.lowConfidenceReason,
-        }, ensure_ascii=False),
-        supported_classes_json=json.dumps([s.model_dump() for s in result.supportedClasses], ensure_ascii=False),
-        model_name=result.model.name,
-        model_version=result.model.version,
-        is_demo=False,
-        safety_notice=result.safetyNotice,
-    ))
+        size_bytes=len(validated.data),
+    )
     if current_user:
-        db.add(ActivityLog(
+        text_en, text_bn = scan_activity_text(result)
+        record_activity(
+            db,
             user_id=current_user.id,
             farm_id=linked_farm_id,
             kind="scan",
-            text_en=f"Crop check: {result.condition.name.en}",
-            text_bn=f"ফসল যাচাই: {result.condition.name.bn}",
-        ))
+            text_en=text_en,
+            text_bn=text_bn,
+        )
     db.commit()
     return result
 
