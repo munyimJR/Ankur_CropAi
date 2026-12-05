@@ -4,6 +4,8 @@ Every answer, AI or not, is grounded in knowledge-base entries and carries the e
 Questions the knowledge base does not cover are declined rather than answered from thin air.
 """
 import logging
+import hashlib
+import json
 import uuid
 from typing import List, Optional
 
@@ -32,13 +34,41 @@ _TOPICS = {
 UNVERIFIED_SOURCE_PREFIX = "Referenced by the knowledge base, not independently verified: "
 
 
+def content_fingerprint(entry: dict) -> str:
+    """A short hash of the advice itself (not the search keywords, follow-ups or source list), recorded
+    when someone approves an entry. Edit the advice afterwards and the hash no longer matches, so the
+    sign-off lapses instead of vouching for text the reviewer never saw."""
+    material = {k: entry.get(k) for k in ("id", "crops", "title", "body", "bullets", "caution")}
+    blob = json.dumps(material, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()[:16]
+
+
+def is_reviewed(entry: dict) -> bool:
+    """Reviewed means a named person signed off THIS wording (scripts/kb_review.py approve). A bare
+    `reviewed: true`, or a sign-off on text that has since changed, does not count."""
+    return (
+        bool(entry.get("reviewed"))
+        and bool(str(entry.get("reviewed_by", "")).strip())
+        and entry.get("reviewed_hash") == content_fingerprint(entry)
+    )
+
+
+def reviewers_of(entries: List[dict]) -> List[str]:
+    """Reviewer names, but only when every one of these entries has been reviewed; otherwise nobody."""
+    if not entries or not all(is_reviewed(e) for e in entries):
+        return []
+    return sorted({str(e["reviewed_by"]).strip() for e in entries})
+
+
 def _citations(entry: dict) -> List[str]:
     """What the farmer sees under an answer: the knowledge-base entry itself (always real), plus any
-    document titles its author recorded. Those titles have not been checked against the actual
-    publications, so they are shown as references, never as verified citations."""
+    document titles its author recorded. A title is shown as a plain citation only if a reviewer listed
+    it in `verified_sources` (they checked it against the publication); every other title is shown as a
+    reference that has not been independently verified."""
+    verified = {str(v).strip() for v in entry.get("verified_sources", [])}
     return [
         f"Ankur knowledge base: {entry['title']['en']}",
-        *[f"{UNVERIFIED_SOURCE_PREFIX}{src}" for src in entry.get("sources", [])],
+        *[src if src.strip() in verified else f"{UNVERIFIED_SOURCE_PREFIX}{src}" for src in entry.get("sources", [])],
     ]
 
 
@@ -51,7 +81,9 @@ class AdvisoryService:
             mode="ai" if ai else "kb",
             model=settings.ADVISOR_MODEL if ai else None,
             knowledgeEntries=len(kb.entries),
-            reviewed=all(e.get("reviewed") for e in kb.entries),
+            reviewed=bool(kb.entries) and all(is_reviewed(e) for e in kb.entries),
+            reviewedEntries=sum(is_reviewed(e) for e in kb.entries),
+            reviewers=sorted({str(e["reviewed_by"]).strip() for e in kb.entries if is_reviewed(e)}),
             note=(
                 "Answers are written by a model but only from the knowledge-base passages shown as sources."
                 if ai
@@ -100,6 +132,8 @@ class AdvisoryService:
             mode="kb",
             aiStatus=ai_status,
             usedPassages=[e["id"]],
+            reviewed=is_reviewed(e),
+            reviewedBy=reviewers_of([e]),
         )
 
     async def answer(
@@ -149,6 +183,8 @@ class AdvisoryService:
                     mode="ai",
                     aiStatus=None,
                     usedPassages=[e["id"] for e in used_entries],
+                    reviewed=all(is_reviewed(e) for e in used_entries),
+                    reviewedBy=reviewers_of(used_entries),
                 )
         return self._from_entry(hits[0], lang, ai_status)
 

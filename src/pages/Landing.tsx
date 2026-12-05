@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import {
@@ -21,8 +21,11 @@ export function Landing() {
   useEffect(() => {
     document.title = "Ankur · Growing with you.";
   }, []);
-  const { t, lang, setLang } = useApp();
+  const { t, lang, setLang, demoAvailable, loginAsDemo } = useApp();
   const [menu, setMenu] = useState(false);
+  const navigate = useNavigate();
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState("");
   return (
     <div className="landing">
       <section className="hero">
@@ -83,6 +86,25 @@ export function Landing() {
               {t("Explore Ankur", "অঙ্কুর দেখুন")}
               <ArrowUpRight size={19} />
             </Link>
+            {demoAvailable && (
+              <button
+                type="button"
+                className="btn ghost-light"
+                disabled={demoBusy}
+                onClick={async () => {
+                  setDemoBusy(true);
+                  setDemoError("");
+                  const res = await loginAsDemo();
+                  setDemoBusy(false);
+                  if (res.ok) navigate("/app");
+                  else setDemoError(t(res.error.en, res.error.bn));
+                }}
+              >
+                {demoBusy
+                  ? t("Setting up your demo…", "ডেমো তৈরি হচ্ছে…")
+                  : t("Try as demo farmer", "ডেমো কৃষক হিসেবে দেখুন")}
+              </button>
+            )}
             <a className="hero-video" href="#how-it-works">
               <span>
                 <Play size={15} />
@@ -90,6 +112,11 @@ export function Landing() {
               {t("See how it works", "যেভাবে কাজ করে")}
             </a>
           </div>
+          {demoError && (
+            <p className="hero-error" role="alert">
+              {demoError}
+            </p>
+          )}
         </motion.div>
         <div className="hero-bottom">
           <span>

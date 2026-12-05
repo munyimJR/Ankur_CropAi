@@ -38,6 +38,11 @@ services:
         value: "true"
       - key: TRUSTED_PROXY_HOPS
         value: "1"
+      # Offers the one-click "Try as demo farmer" button (a throwaway account with fictional fields,
+      # deleted after 24 h, at most 300 at once, rate limited). It is OFF by default in production, so this
+      # line is a deliberate choice for a showcase deployment. Delete it for a real farmer-facing service.
+      - key: DEMO_LOGIN_ENABLED
+        value: "true"
       # Prompted for in the dashboard; leave blank to skip. Never commit real values here.
       - key: ADMIN_EMAIL
         sync: false

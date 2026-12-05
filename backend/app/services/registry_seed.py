@@ -55,7 +55,7 @@ def seed_default_models(db: Session) -> None:
             id="plantvillage_efficientnetv2",
             name="Crop Disease Classifier (EfficientNetV2-S — 38 Classes)",
             version="1.0.0-onnx",
-            crop_type="multi (14 crop species: potato, tomato, maize, apple, grape, pepper, etc.)",
+            crop_type="multi (14 crop species)",
             framework="onnx",
             artifact_path="efficientnet_v2_s_best.onnx",
             input_shape="1, 3, 224, 224",

@@ -3,6 +3,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.config import settings
+from app.services.demo_identity import is_demo_email
 from app.services.geo import is_known_district, normalize_district
 
 AreaUnit = Literal["acre", "bigha"]
@@ -35,6 +36,14 @@ class UserRegister(BaseModel):
     phone: Optional[str] = Field(None, max_length=32)
     district_id: str = Field("bogura", alias="districtId", max_length=64)
     area_unit: AreaUnit = Field("acre", alias="areaUnit")
+
+    @field_validator("email")
+    @classmethod
+    def _not_a_demo_address(cls, value):
+        # The demo address range is reserved for accounts made by the demo route (see demo_identity).
+        if is_demo_email(str(value)):
+            raise ValueError("This email address is reserved")
+        return value
 
     @field_validator("district_id")
     @classmethod
@@ -99,6 +108,8 @@ class UserOut(BaseModel):
     role: str
     profile: ProfileOut
     created_at: str = Field(..., alias="createdAt")
+    # True for the throwaway account made by "Try as demo farmer"; the UI says so on every screen.
+    is_demo: bool = Field(False, alias="isDemo")
 
 
 class Token(BaseModel):

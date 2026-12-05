@@ -4,7 +4,7 @@
   --lime: #c5f279;
   --leaf: #397d5c;
   --line: #e2e8de;
-  --muted-text: #647269;
+  --muted-text: #5a675e;
   --warm: #f1e8d3;
   font-family: "Plus Jakarta Sans Variable", "Hind Siliguri", sans-serif;
   color: var(--ink);
@@ -179,7 +179,7 @@ small {
   gap: 7px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--leaf);
+  color: #347254;
 }
 .text-button {
   background: none;
@@ -335,6 +335,15 @@ textarea {
   padding: 11px 13px;
   font-size: 13px;
   outline-offset: 2px;
+}
+/* The crop-check file input is visually hidden (.sr-only). The rule above is more specific than
+   Tailwind's utility, so without this it was 100% wide with padding, and the page scrolled sideways. */
+input.sr-only:not([type="checkbox"]):not([type="range"]) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
 }
 input::placeholder,
 textarea::placeholder {
@@ -759,7 +768,7 @@ th {
 }
 .feature-climate p {
   font-size: 11px;
-  color: #6b6b54;
+  color: #666650;
   margin-top: 7px;
 }
 .feature-climate > svg:last-child {
@@ -830,7 +839,7 @@ th {
   position: absolute;
   right: 0;
   top: 26px;
-  color: #839575;
+  color: #647159;
   font-size: 13px;
 }
 .step h3 {
@@ -1076,7 +1085,7 @@ th {
   gap: 16px;
   padding: 24px 36px;
   font-size: 10px;
-  color: #6e7a6a;
+  color: #657062;
 }
 .app-footer > span:first-child {
   font-weight: 700;
@@ -1220,7 +1229,7 @@ th {
 .weather-details small {
   flex-basis: 100%;
   font-size: 10px;
-  color: #63754e;
+  color: #5b6c48;
   margin-left: 23px;
 }
 .weather-card .text-link {
@@ -1414,7 +1423,7 @@ th {
 }
 .activity-item small {
   font-size: 9px;
-  color: #7a8575;
+  color: #656e61;
 }
 .fields-layout {
   display: grid;
@@ -1503,7 +1512,7 @@ th {
   bottom: 15px;
   right: 20px;
   font-size: 9px;
-  color: #617258;
+  color: #5b6b53;
 }
 .map-marker {
   cursor: pointer;
@@ -1937,7 +1946,7 @@ th {
   font-weight: 500;
 }
 .forecast-days small {
-  color: #76816b;
+  color: #6b7561;
 }
 .rain-chance {
   display: flex;
@@ -3826,4 +3835,257 @@ th {
 .sat-trend small {
   font-size: 11px;
   color: #52604f;
+}
+
+/* Voice: ask aloud, hear the answer */
+.mic-btn {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid #b9cdb0;
+  background: #fff;
+  color: #103c30;
+  cursor: pointer;
+}
+.mic-btn:hover:not(:disabled) {
+  background: #eef4e8;
+}
+.mic-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mic-btn.listening {
+  background: #c62828;
+  border-color: #c62828;
+  color: #fff;
+  animation: mic-pulse 1.4s ease-out infinite;
+}
+@keyframes mic-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(198, 40, 40, 0.45); }
+  100% { box-shadow: 0 0 0 14px rgba(198, 40, 40, 0); }
+}
+.voice-note {
+  margin: 8px 4px 0;
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.voice-note.muted {
+  color: #5d6a5a;
+}
+.listening-note {
+  color: #8f1d1d;
+  font-weight: 600;
+}
+.pulse-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #c62828;
+  animation: dot-blink 1s ease-in-out infinite;
+}
+@keyframes dot-blink {
+  50% { opacity: 0.25; }
+}
+.voice-consent {
+  margin: 10px 4px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f3f7ee;
+  border: 1px solid #d3e0c8;
+  font-size: 13px;
+}
+.voice-consent p {
+  margin: 0 0 10px;
+}
+.voice-consent .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.listen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 2px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1.5px solid #b9cdb0;
+  background: #fff;
+  color: #103c30;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+.listen-btn:hover {
+  background: #eef4e8;
+}
+.listen-btn.speaking {
+  background: #103c30;
+  border-color: #103c30;
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-btn.listening { animation: none; box-shadow: 0 0 0 4px rgba(198, 40, 40, 0.35); }
+  .pulse-dot { animation: none; }
+}
+
+/* One-click demo farmer */
+.demo-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #f5ecd2;
+  color: #6d4a14;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.demo-banner .text-button {
+  color: #6d4a14;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.demo-login {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.demo-login .muted {
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+}
+/* Outlined button for use on the dark hero photo */
+.btn.ghost-light {
+  background: transparent;
+  color: #fff;
+  border-color: #ffffff99;
+}
+.btn.ghost-light:hover {
+  background: #ffffff22;
+}
+.btn.ghost-light:disabled {
+  opacity: 0.7;
+}
+.hero-error {
+  margin-top: 12px;
+  font-size: 13px;
+  color: #ffd9c9;
+}
+@media (max-width: 720px) {
+  .hero-buttons {
+    flex-wrap: wrap;
+    gap: 14px 20px;
+  }
+}
+
+/* Review status under an advisor answer */
+.review-note {
+  display: block;
+  color: var(--muted-text);
+}
+.review-note.reviewed {
+  color: #3f6b2a;
+  font-weight: 600;
+}
+
+/* Sample leaves in the crop check */
+.sample-list {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.sample-intro {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 14px 0 2px;
+}
+.sample-list .sample-button {
+  text-align: left;
+  font-size: 12px;
+  align-items: flex-start;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  cursor: pointer;
+}
+.sample-list .sample-button img {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.sample-list .sample-button strong {
+  display: block;
+  font-weight: 600;
+}
+.sample-list .sample-button small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted-text);
+  margin-top: 2px;
+}
+.sample-list .sample-button > svg {
+  margin-top: 4px;
+}
+.sample-note {
+  font-size: 11px;
+  color: var(--muted-text);
+  margin: 10px 0 0;
+}
+
+/* Recent checks under the crop check */
+.recent-checks {
+  margin-top: 22px;
+}
+.recent-checks h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+.recent-checks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.recent-checks li {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.recent-checks time {
+  min-width: 52px;
+  color: var(--muted-text);
+}
+.recent-checks strong {
+  display: block;
+  font-weight: 600;
+}
+.recent-checks small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
+.activity-empty {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted-text);
+  margin: 6px 0 0;
 }

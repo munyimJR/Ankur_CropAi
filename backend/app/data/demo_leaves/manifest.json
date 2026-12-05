@@ -1,0 +1,14 @@
+[
+  {
+    "file": "potato-late-blight-1.webp",
+    "crop": "potato",
+    "source": "https://commons.wikimedia.org/wiki/File%3ALate_blight_on_potato_leaf_2.jpg",
+    "license": "CC BY 3.0 US"
+  },
+  {
+    "file": "potato-late-blight-2.webp",
+    "crop": "potato",
+    "source": "https://commons.wikimedia.org/wiki/File%3APotato_Late_Blight.JPG",
+    "license": "CC BY-SA 4.0"
+  }
+]
