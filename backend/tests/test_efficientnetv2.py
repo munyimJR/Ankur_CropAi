@@ -137,6 +137,7 @@ def test_7_model_registry_provenance_and_features(client):
     assert m["framework"] == "onnx"
     assert m["inputShape"] == "1, 3, 224, 224"
     assert len(m["supportedClasses"]) == 38
+    assert len(m["cropType"]) <= 64
 
     prov = m["provenance"]
     assert prov["sourceUrl"] == "https://huggingface.co/BiernyVR/crop-disease-classifier"
