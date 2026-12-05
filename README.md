@@ -44,14 +44,46 @@ Farm-advice apps tend to fail by sounding sure when they should not. Ankur is de
 
 ## A look inside
 
-| Check a crop | Real satellite imagery |
-| --- | --- |
-| ![Crop check result: no confident match, with closest matches](docs/img/crop-check.jpg) | ![Sentinel-2 NDVI map with five recent passes](docs/img/satellite.jpg) |
-| *A photo the model is not sure about gets no diagnosis, only unconfirmed closest matches.* | *Sentinel-2 greenness around the field, five recent clear passes, with attribution and caveats.* |
+Every picture here is a screenshot of the running app, taken by a script (`npm run screenshots`) that signs in as the
+one-click demo farmer and uses the real crop models, with the live Open-Meteo forecast and Sentinel-2 imagery of the
+day. Nothing is mocked or drawn by hand. The farm, its fields and the person are fictional.
 
-| Live dashboard | Advisor with sources | On a phone |
+**The demo farmer's dashboard, in English and Bangla**
+
+| English | Bangla |
+| --- | --- |
+| ![Dashboard: live Open-Meteo weather, a field picker, and a Recent activity feed](docs/img/dashboard.jpg) | ![The same dashboard in Bangla](docs/img/dashboard-bangla.jpg) |
+| *Weather is live. "Recent activity" is the server's own record of this account (two model checks and a field being added). The vegetation picture and "Worth a moment" are labelled SIMULATED and DEMO DATA on screen.* | *The same screen in Bangla. The Bangla wording has not been reviewed by a native speaker.* |
+
+**What the crop check does with a photo.** These three are the sample leaves in the app, run through the real model
+for this picture. They show how it behaves; five photos are an anecdote, not an accuracy test.
+
+| A confident answer | No confident match | Flagged as a different crop |
 | --- | --- | --- |
-| ![Dashboard with live weather and Live indicator](docs/img/dashboard.jpg) | ![Advisor answer with its sources listed](docs/img/advisor.jpg) | ![Crop check on a phone-sized screen](docs/img/mobile.jpg) |
+| ![Tomato late blight, with the model's confidence and next steps](docs/img/result-confident.jpg) | ![No confident match: closest matches shown as not confirmed](docs/img/result-no-match.jpg) | ![Potato photo read as tomato late blight, with a warning that it looks like a different crop](docs/img/result-flagged.jpg) |
+| *A clear tomato leaf: a named condition, its confidence, and what to do next.* | *A busy maize field photo: no diagnosis, only unconfirmed closest matches.* | *A potato leaf the model reads as tomato late blight: the answer is shown, with a warning to check the crop.* |
+
+**Sample leaves, recent checks and the advisor**
+
+| Check a crop | Ask the advisor |
+| --- | --- |
+| ![Crop check page: upload area, four sample leaves, and the potato field's Recent checks](docs/img/crop-check.jpg) | ![Advisor answer from the knowledge base, with Listen, microphone and sources](docs/img/advisor.jpg) |
+| *Sample leaves with credited photos, and the field's saved checks, both listed as "no confident diagnosis" because they looked like a different crop.* | *The answer comes from the knowledge base, says it is not yet agronomist-reviewed, lists its sources, and can be read aloud or asked by voice.* |
+
+**Live alerts and real satellite imagery**
+
+| Weather alerts | Satellite view |
+| --- | --- |
+| ![Alerts page: little rain ahead for three fields, from the live forecast](docs/img/alerts.jpg) | ![Sentinel-2 NDVI map with five recent passes, a legend and attribution](docs/img/satellite.jpg) |
+| *Built from each field's live forecast. On the day of this picture the forecast was dry, so the alerts say little rain is ahead; it shows nothing it cannot back with the forecast.* | *Sentinel-2 greenness around a field's approximate location, five recent clear passes, with the caveat that NDVI is greenness, not crop health.* |
+
+**On a phone**
+
+<img src="docs/img/mobile.jpg" alt="Crop check result on a phone-sized screen, with the bottom navigation bar" width="300">
+
+Screenshots go stale, so regenerate them rather than editing them: `npm run build && npm run screenshots` rewrites
+`docs/img/` (it needs the backend requirements and internet access for the live weather and satellite data; see
+`e2e/screenshots.shots.ts`).
 
 ## How it works
 

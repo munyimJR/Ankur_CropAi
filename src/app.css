@@ -336,6 +336,15 @@ textarea {
   font-size: 13px;
   outline-offset: 2px;
 }
+/* The crop-check file input is visually hidden (.sr-only). The rule above is more specific than
+   Tailwind's utility, so without this it was 100% wide with padding, and the page scrolled sideways. */
+input.sr-only:not([type="checkbox"]):not([type="range"]) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
 input::placeholder,
 textarea::placeholder {
   color: #68766c;
