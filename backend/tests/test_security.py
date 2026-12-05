@@ -318,6 +318,13 @@ def test_security_headers_present(client):
     assert r.headers["x-frame-options"] == "DENY"
 
 
+def test_only_this_site_may_use_the_microphone_and_nothing_else_is_granted(client):
+    policy = client.get("/health").headers["permissions-policy"]
+    assert "microphone=(self)" in policy          # voice questions work for our own pages
+    for feature in ("camera", "geolocation", "payment"):
+        assert f"{feature}=()" in policy           # switched off for everyone, including embedded frames
+
+
 def test_health_reports_real_state(client):
     r = client.get("/health")
     assert r.status_code == 200

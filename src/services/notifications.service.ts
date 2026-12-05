@@ -1,101 +1,130 @@
 import { z } from "zod";
+import { alertsForFarm, isoDay, sortAlerts, type FarmAlert } from "@/lib/alerts";
 import { readStored, writeStored } from "@/lib/storage";
-import type { AppNotification } from "./types";
+import { getClimate } from "./climate.service";
+import { getServiceMode } from "./config";
+import type { ClimateOverview, Farm } from "./types";
 
-/** Demo notifications. Read state persists on this device. FastAPI target: GET /v1/notifications */
+/**
+ * Alerts are computed on the device from each field's forecast (the same weather the Climate page
+ * shows), not stored anywhere. Only which alerts you have read is remembered, per device.
+ */
+
 const READ_KEY = "notifications.read";
+const MAX_READ_IDS = 200;
+/** A guest or small farmer has a handful of fields; this keeps the forecast calls bounded. */
+export const MAX_ALERT_FIELDS = 6;
+const CACHE_MS = 15 * 60 * 1000;
 
-function seed(now = Date.now()): Omit<AppNotification, "read">[] {
-  const h = (hrs: number) => new Date(now - hrs * 3600000).toISOString();
-  return [
-    {
-      id: "n_rain_thu",
-      kind: "weather",
-      severity: "warning",
-      title: {
-        en: "Heavy rain likely in 3 days",
-        bn: "৩ দিন পর ভারী বৃষ্টির সম্ভাবনা",
-      },
-      body: {
-        en: "Demo forecast for Bogura. Clear drainage channels and avoid spraying before rain.",
-        bn: "বগুড়ার ডেমো পূর্বাভাস। নালা পরিষ্কার রাখুন এবং বৃষ্টির আগে স্প্রে করবেন না।",
-      },
-      createdAt: h(1),
-      href: "/app/climate",
-    },
-    {
-      id: "n_patch_bogura",
-      kind: "field",
-      severity: "watch",
-      title: {
-        en: "Weaker patch in Aman paddy",
-        bn: "আমন ধানের জমিতে দুর্বল অংশ",
-      },
-      body: {
-        en: "Demo satellite view shows lower vegetation in one corner. Walk the field to check.",
-        bn: "ডেমো স্যাটেলাইট চিত্রে এক কোণে গাছ দুর্বল দেখা যাচ্ছে। সরেজমিনে দেখে নিন।",
-      },
-      createdAt: h(6),
-      href: "/app/fields",
-    },
-    {
-      id: "n_blight_watch",
-      kind: "crop",
-      severity: "watch",
-      title: {
-        en: "Humid nights — watch potato leaves",
-        bn: "আর্দ্র রাত — আলুর পাতা খেয়াল রাখুন",
-      },
-      body: {
-        en: "Cool, humid weather can favour late blight. Check leaves and use Check Crop if unsure.",
-        bn: "ঠান্ডা ও আর্দ্র আবহাওয়ায় নাবি ধসা রোগ বাড়তে পারে। পাতা দেখুন, সন্দেহ হলে 'ফসল যাচাই' ব্যবহার করুন।",
-      },
-      createdAt: h(20),
-      href: "/app/check",
-    },
-    {
-      id: "n_demo_mode",
-      kind: "system",
-      severity: "info",
-      title: {
-        en: "You’re exploring the Phase 1 demo",
-        bn: "আপনি প্রথম ধাপের ডেমো দেখছেন",
-      },
-      body: {
-        en: "Weather, satellite, yield and analysis results are sample data until models are connected.",
-        bn: "মডেল যুক্ত না হওয়া পর্যন্ত আবহাওয়া, স্যাটেলাইট, ফলন ও বিশ্লেষণের ফলাফল নমুনা তথ্য।",
-      },
-      createdAt: h(48),
-      href: "/app",
-    },
-  ];
+export interface AlertsResult {
+  alerts: FarmAlert[];
+  checkedAt: string;
+  /** "live" for real forecasts, "sample" for Demo mode's generated weather. */
+  source: "live" | "sample";
+  fieldsChecked: number;
+  /** Fields whose live forecast could not be reached. No alert is invented for them. */
+  fieldsUnavailable: number;
 }
 
-function readIds(): string[] {
-  return readStored(READ_KEY, z.array(z.string()), []);
+// ---- Forecast cache (shared by the bell badge and the Alerts page) ---------------------------
+
+const cache = new Map<string, { at: number; promise: Promise<ClimateOverview> }>();
+
+function climateFor(farm: Farm, now: number): Promise<ClimateOverview> {
+  const key = `${getServiceMode()}|${farm.id}|${farm.lat.toFixed(3)},${farm.lng.toFixed(3)}`;
+  const hit = cache.get(key);
+  if (hit && now - hit.at < CACHE_MS) return hit.promise;
+  const promise = getClimate(farm);
+  cache.set(key, { at: now, promise });
+  // Never keep a failure, or the generated stand-in the climate service returns when the server
+  // cannot be reached: the next look should try the live forecast again.
+  promise
+    .then((climate) => {
+      if (getServiceMode() === "api" && climate.isDemo) cache.delete(key);
+    })
+    .catch(() => cache.delete(key));
+  return promise;
 }
 
-export function listNotifications(): AppNotification[] {
-  const read = new Set(readIds());
-  return seed().map((n) => ({ ...n, read: read.has(n.id) }));
+export function clearForecastCache(): void {
+  cache.clear();
+}
+
+export async function loadAlerts(farms: Farm[], now: Date = new Date()): Promise<AlertsResult> {
+  const mode = getServiceMode();
+  const today = isoDay(now);
+  const subset = farms.slice(0, MAX_ALERT_FIELDS);
+  const looked = await Promise.all(
+    subset.map(async (farm) => {
+      try {
+        return { farm, climate: await climateFor(farm, now.getTime()) };
+      } catch {
+        return { farm, climate: null };
+      }
+    }),
+  );
+
+  const alerts: FarmAlert[] = [];
+  let unavailable = 0;
+  for (const { farm, climate } of looked) {
+    // In live mode the climate service quietly falls back to generated weather when the server
+    // cannot be reached. An alert made from that would pass fiction off as a forecast.
+    if (!climate || (mode === "api" && climate.isDemo)) {
+      unavailable += 1;
+      continue;
+    }
+    alerts.push(...alertsForFarm(farm, climate, today));
+  }
+  return {
+    alerts: sortAlerts(alerts),
+    checkedAt: now.toISOString(),
+    source: mode === "api" ? "live" : "sample",
+    fieldsChecked: subset.length,
+    fieldsUnavailable: unavailable,
+  };
+}
+
+// ---- Which alerts have been read (a tiny external store, so every screen agrees) -------------
+
+const listeners = new Set<() => void>();
+let snapshot: readonly string[] | null = null;
+
+export function readSnapshot(): readonly string[] {
+  snapshot ??= readStored(READ_KEY, z.array(z.string()), []);
+  return snapshot;
+}
+
+export function subscribeRead(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function save(ids: readonly string[]) {
+  snapshot = ids.slice(-MAX_READ_IDS);
+  writeStored(READ_KEY, snapshot);
+  listeners.forEach((listener) => listener());
 }
 
 export function markRead(id: string) {
-  const ids = new Set(readIds());
-  ids.add(id);
-  writeStored(READ_KEY, [...ids]);
+  const ids = readSnapshot();
+  if (!ids.includes(id)) save([...ids, id]);
 }
 
 export function markUnread(id: string) {
-  writeStored(
-    READ_KEY,
-    readIds().filter((x) => x !== id),
-  );
+  const ids = readSnapshot();
+  if (ids.includes(id)) save(ids.filter((x) => x !== id));
 }
 
-export function markAllRead() {
-  writeStored(
-    READ_KEY,
-    seed().map((n) => n.id),
-  );
+export function markAllRead(ids: readonly string[]) {
+  const current = readSnapshot();
+  const missing = ids.filter((id) => !current.includes(id));
+  if (missing.length) save([...current, ...missing]);
+}
+
+/** Test hook: forget the in-memory copy so the next read goes back to storage. */
+export function resetReadStateForTests() {
+  snapshot = null;
+  listeners.clear();
 }

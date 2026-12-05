@@ -7,6 +7,8 @@ export interface User {
   role: "farmer" | "admin" | "extension_officer";
   profile: Profile;
   createdAt: string;
+  /** True for the throwaway account made by "Try as demo farmer". */
+  isDemo?: boolean;
 }
 
 export interface TokenResponse {
@@ -45,6 +47,19 @@ export async function registerUser(input: RegisterInput): Promise<User> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
+  setAuthToken(res.accessToken);
+  return res.user;
+}
+
+/** What this server offers at sign-in (so the demo button only appears where it will work). */
+export async function fetchAuthOptions(): Promise<{ demoLogin: boolean }> {
+  const options = await apiFetch<{ demoLogin?: boolean }>("/auth/options");
+  return { demoLogin: options.demoLogin === true };
+}
+
+/** One click into a fresh account with fictional fields, so nobody has to sign up to look around. */
+export async function loginDemo(): Promise<User> {
+  const res = await apiFetch<TokenResponse>("/auth/demo", { method: "POST" });
   setAuthToken(res.accessToken);
   return res.user;
 }

@@ -34,5 +34,32 @@
     "license": "CC BY-SA 4.0",
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
     "modifications": "Resized and converted to WebP; displayed with CSS crop. Original image is not retouched."
+  },
+  {
+    "file": "samples/tomato-late-blight-1.webp",
+    "title": "Tomato late blight leaf sporulating lesions 1 (5816170621).jpg",
+    "source": "https://commons.wikimedia.org/wiki/File%3ATomato_late_blight_leaf_sporulating_lesions_1_%285816170621%29.jpg",
+    "artist": "Scot Nelson",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "modifications": "Resized to 1024 px on the long side and converted to WebP. Not retouched."
+  },
+  {
+    "file": "samples/potato-late-blight-1.webp",
+    "title": "Late blight on potato leaf 2.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File%3ALate_blight_on_potato_leaf_2.jpg",
+    "artist": "Howard F. Schwartz, Colorado State University, Bugwood.org",
+    "license": "CC BY 3.0 US",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/us/deed.en",
+    "modifications": "Resized to 1024 px on the long side and converted to WebP. Not retouched."
+  },
+  {
+    "file": "samples/maize-leaf-blight-1.webp",
+    "title": "Northern corn leaf blight.JPG",
+    "source": "https://commons.wikimedia.org/wiki/File%3ANorthern_corn_leaf_blight.JPG",
+    "artist": "Chroanch",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "modifications": "Resized to 1024 px on the long side and converted to WebP. Not retouched."
   }
 ]

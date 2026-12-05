@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
@@ -8,9 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models.crop_scan import CropScan
 from app.models.user import User, Profile
-from app.ratelimit import login_failures, login_limiter, register_limiter
+from app.ratelimit import demo_limiter, login_failures, login_limiter, register_limiter
 from app.schemas.auth import (
     PasswordResetRequest,
     ProfileOut,
@@ -20,6 +18,9 @@ from app.schemas.auth import (
     UserOut,
     UserRegister,
 )
+from app.services.accounts import delete_user_and_files
+from app.services.demo_account import create_demo_account, purge_demo_accounts
+from app.services.demo_identity import is_demo_email
 from app.security import (
     create_access_token,
     dummy_hash,
@@ -50,6 +51,7 @@ def _user_out(user: User) -> UserOut:
         role=user.role,
         profile=ProfileOut.model_validate(user.profile),
         createdAt=user.created_at.isoformat(),
+        isDemo=is_demo_email(user.email),
     )
 
 
@@ -118,6 +120,27 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
     return _token_response(user)
 
 
+@router.get("/options")
+def auth_options():
+    """What this server offers at sign-in, so the UI only shows buttons that will work."""
+    return {"demoLogin": settings.demo_login_enabled}
+
+
+@router.post(
+    "/demo",
+    response_model=Token,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(demo_limiter)],
+)
+def demo_login(db: Session = Depends(get_db)):
+    """A fresh throwaway "demo farmer" with fictional fields and notes, so no one has to sign up to
+    look around. Off unless the deployment turns it on (see DEMO_LOGIN_ENABLED)."""
+    if not settings.demo_login_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo sign-in is not available here")
+    purge_demo_accounts(db)
+    return _token_response(create_demo_account(db))
+
+
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _ensure_profile(current_user, db)
@@ -139,20 +162,7 @@ def update_me(payload: ProfileUpdate, current_user: User = Depends(get_current_u
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 def delete_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Permanently removes the account, its farms, scans and the uploaded photos."""
-    image_paths = [
-        row[0] for row in db.query(CropScan.image_path).filter(CropScan.user_id == current_user.id).all()
-    ]
-    db.delete(current_user)
-    db.commit()
-
-    for stored in image_paths:
-        if not stored:
-            continue
-        try:
-            # Older rows stored "uploads/<name>"; only the file name is ever trusted.
-            (settings.UPLOAD_DIR / Path(stored).name).unlink(missing_ok=True)
-        except OSError:
-            logger.warning("Could not remove uploaded image %s", stored)
+    delete_user_and_files(db, current_user)
     return None
 
 

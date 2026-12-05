@@ -11,7 +11,9 @@ import { readStored, writeStored } from "./lib/storage";
 import { listFarms } from "./services/farms.service";
 import { getProfile, saveProfile } from "./services/profile.service";
 import {
+  fetchAuthOptions,
   fetchCurrentUser,
+  loginDemo,
   loginUser,
   registerUser,
   logoutUser,
@@ -22,6 +24,8 @@ import {
   type RegisterInput,
 } from "./services/auth.service";
 import { describeError } from "./lib/errors";
+import { getServiceMode } from "./services/config";
+import { ServiceError } from "./services/http";
 import type { Farm, Lang, LocalizedText, Profile } from "./services/types";
 
 /** Result of a sign-in or registration attempt, with a bilingual message on failure. */
@@ -40,6 +44,15 @@ function useStore() {
   );
   const [profile, setProfile] = useState<Profile>(getProfile);
   const [notice, setNotice] = useState("");
+  const [demoAvailable, setDemoAvailable] = useState(false);
+
+  // Ask the server whether it offers the one-click demo farmer. Silent on failure: no button then.
+  useEffect(() => {
+    if (getServiceMode() !== "api") return;
+    fetchAuthOptions()
+      .then((o) => setDemoAvailable(o.demoLogin))
+      .catch(() => setDemoAvailable(false));
+  }, []);
 
   // Check authenticated user on mount
   useEffect(() => {
@@ -106,6 +119,26 @@ function useStore() {
     }
   };
 
+  const handleDemoLogin = async (): Promise<AuthResult> => {
+    try {
+      const u = await loginDemo();
+      setUser(u);
+      setProfile(u.profile);
+      await reload();
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ServiceError && err.code === "not_found")
+        return {
+          ok: false,
+          error: {
+            en: "The demo account isn't available on this server.",
+            bn: "এই সার্ভারে ডেমো অ্যাকাউন্ট নেই।",
+          },
+        };
+      return { ok: false, error: describeError(err) };
+    }
+  };
+
   const handleLogout = () => {
     logoutUser();
     setUser(null);
@@ -136,6 +169,8 @@ function useStore() {
     isAuthenticated: !!user,
     login: handleLogin,
     register: handleRegister,
+    demoAvailable,
+    loginAsDemo: handleDemoLogin,
     logout: handleLogout,
     deleteAccount: handleDeleteAccount,
     farms,

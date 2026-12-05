@@ -40,7 +40,7 @@ import {
 } from "../components/ui/dialog";
 import { getClimate } from "../services/climate.service";
 import { createFarm } from "../services/farms.service";
-import { listActivity, logActivity } from "../services/activity.service";
+import { loadActivity, logActivity } from "../services/activity.service";
 import {
   addServerNote,
   getObservations,
@@ -51,12 +51,13 @@ import { DISTRICTS, findDistrict } from "../lib/geo";
 import { readStored, writeStored } from "../lib/storage";
 import type { CropId, Farm } from "../services/types";
 export function Dashboard() {
-  const { t, lang, profile, farm, farms, loading, error, reload } = useApp();
+  const { t, lang, profile, farm, farms, loading, error, reload, user } = useApp();
   const weather = useResource(
     () => (farm ? getClimate(farm) : Promise.resolve(null)),
     [farm?.id, profile.simulateErrors],
   );
-  const activity = listActivity();
+  // Real events only: the server's record for a signed-in person, this device's for a guest.
+  const activity = useResource(() => loadActivity(5), [user?.id]);
   return (
     <>
       <PageHead
@@ -290,7 +291,20 @@ export function Dashboard() {
               <h3 className="activity-title">
                 {t("Recent activity", "সাম্প্রতিক কার্যক্রম")}
               </h3>
-              {activity.slice(0, 3).map((a) => (
+              {!activity.data?.length && !activity.loading && (
+                <p className="activity-empty" role="status">
+                  {activity.error
+                    ? t(
+                        "Your activity can't be shown right now.",
+                        "এখন আপনার কার্যক্রম দেখানো যাচ্ছে না।",
+                      )
+                    : t(
+                        "Nothing yet. Add a field, check a leaf or ask the advisor, and it will show up here.",
+                        "এখনও কিছু নেই। জমি যোগ করুন, পাতা যাচাই করুন বা পরামর্শককে প্রশ্ন করুন, এখানে দেখা যাবে।",
+                      )}
+                </p>
+              )}
+              {(activity.data ?? []).slice(0, 3).map((a) => (
                 <div className="activity-item" key={a.id}>
                   <span className="activity-dot" />
                   <div>

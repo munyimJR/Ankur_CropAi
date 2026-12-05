@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.farm import CropCycle, Farm
-from app.models.observation import ActivityLog, FieldObservation
+from app.models.observation import FieldObservation
 from app.models.user import User
 from app.schemas.farm import (
     CropCycleCreate,
@@ -18,6 +18,7 @@ from app.schemas.farm import (
 )
 from app.schemas.observation import LocalizedText, ObservationCreate, ObservationOut
 from app.security import get_current_user, get_optional_user
+from app.services.activity import record_activity
 from app.services.farm_access import SAMPLE_FARMS, find_sample_farm, get_accessible_farm
 from app.services.geo import district_center
 
@@ -110,13 +111,14 @@ def create_farm(
         start_date=payload.planting_date,
         status="active",
     ))
-    db.add(ActivityLog(
+    record_activity(
+        db,
         user_id=current_user.id,
         farm_id=farm.id,
         kind="farm",
         text_en=f"Added field “{farm.name}”",
         text_bn=f"নতুন জমি যোগ হয়েছে: “{farm.name}”",
-    ))
+    )
 
     db.commit()
     db.refresh(farm)
@@ -294,6 +296,14 @@ def add_observation(
         detail_bn=payload.detail_bn,
     )
     db.add(obs)
+    record_activity(
+        db,
+        user_id=current_user.id,
+        farm_id=farm.id,
+        kind="note",
+        text_en=f"Observation added to {farm.name}",
+        text_bn=f"{farm.name}-এ পর্যবেক্ষণ যোগ হয়েছে",
+    )
     db.commit()
     db.refresh(obs)
     return _observation_out(obs)

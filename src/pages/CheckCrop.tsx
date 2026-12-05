@@ -15,8 +15,10 @@ import { motion } from "motion/react";
 import { useApp, useResource } from "../state";
 import { PageHead, Demo, LiveBadge } from "../components/common";
 import { EvidenceMap } from "../components/EvidenceMap";
+import { RecentChecks } from "../components/RecentChecks";
 import { CROPS } from "../lib/crops";
 import { describeError } from "../lib/errors";
+import { SAMPLE_LEAVES, type SampleLeaf } from "../lib/sampleLeaves";
 import {
   analyzeCropImage,
   explainCropImage,
@@ -164,12 +166,14 @@ export function CheckCrop() {
         compare: t("Preparing a sample result", "নমুনা ফলাফল তৈরি হচ্ছে"),
         guidance: t("Gathering general guidance", "সাধারণ নির্দেশনা সংগ্রহ হচ্ছে"),
       };
-  async function sample() {
+  async function sample(leaf: SampleLeaf) {
     try {
-      const r = await fetch("/photos/leaf.webp");
+      const r = await fetch(leaf.file);
       if (!r.ok) throw Error();
+      // The server's model for this crop must be the one that looks at it.
+      setCrop(leaf.crop);
       await accept(
-        new File([await r.blob()], "sample-rice-leaf.webp", {
+        new File([await r.blob()], `sample-${leaf.id}.webp`, {
           type: "image/webp",
         }),
       );
@@ -316,6 +320,7 @@ export function CheckCrop() {
             type="file"
             className="sr-only"
             tabIndex={-1}
+            aria-label={t("Choose crop image", "ফসলের ছবি বেছে নিন")}
             accept="image/jpeg,image/png,image/webp"
             onChange={(e) => {
               void accept(e.target.files?.[0]);
@@ -342,7 +347,6 @@ export function CheckCrop() {
               setDragging(false);
               if (!busy) void accept(e.dataTransfer.files[0]);
             }}
-            aria-label={t("Choose crop image", "ফসলের ছবি বেছে নিন")}
           >
             {preview ? (
               <>
@@ -386,16 +390,35 @@ export function CheckCrop() {
             )}
           </button>
           {!preview && (
-            <button className="sample-button" onClick={sample}>
-              <img src="/photos/leaf.webp" alt="" />
-              <span>
+            <div className="sample-list">
+              <p className="sample-intro">
                 {t(
                   "Just looking around? Try a sample leaf.",
                   "ঘুরে দেখছেন? নমুনা পাতা দিয়ে দেখুন।",
                 )}
-              </span>
-              <ArrowUpRight size={17} />
-            </button>
+              </p>
+              {SAMPLE_LEAVES.map((leaf) => (
+                <button
+                  key={leaf.id}
+                  type="button"
+                  className="sample-button"
+                  onClick={() => void sample(leaf)}
+                >
+                  <img src={leaf.file} alt="" />
+                  <span>
+                    <strong>{leaf.name[lang]}</strong>
+                    <small>{leaf.expect[lang]}</small>
+                  </span>
+                  <ArrowUpRight size={17} />
+                </button>
+              ))}
+              <p className="sample-note">
+                {t(
+                  "These photos were chosen to show how Ankur behaves. They are not a test of how accurate it is.",
+                  "এই ছবিগুলো অঙ্কুর কেমন আচরণ করে তা দেখাতে বাছা হয়েছে। এটি নির্ভুলতার পরীক্ষা নয়।",
+                )}
+              </p>
+            </div>
           )}
           {file && (
             <p className="file-caption">
@@ -740,6 +763,7 @@ export function CheckCrop() {
           </div>
         </section>
       </div>
+      <RecentChecks farm={farm} refreshKey={result?.id} />
     </>
   );
 }

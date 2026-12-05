@@ -45,6 +45,9 @@ import {
   SUGGESTED_QUESTIONS,
 } from "../services/advisor.service";
 import { describeError } from "../lib/errors";
+import { MicButton, VoiceNote, ListenButton } from "../components/VoiceControls";
+import { useVoiceInput, useVoiceOutput, useVoiceConsent } from "../lib/useVoice";
+import { buildSpokenText } from "../lib/speech";
 import { getServiceMode } from "../services/config";
 import { logActivity } from "../services/activity.service";
 import { CROPS, getCrop, SEASONS } from "../lib/crops";
@@ -659,6 +662,8 @@ export function YieldInsights() {
 }
 type Message = {
   id: number;
+  /** True when the question was spoken: its answer is then read aloud automatically. */
+  byVoice?: boolean;
   question: string;
   reply?: AdvisorReply;
   error?: boolean;
@@ -668,11 +673,28 @@ export function Advisor() {
   const { t, lang, farm } = useApp();
   const status = useResource(() => getAdvisorStatus(), [getServiceMode()]);
   const aiOn = status.data?.aiEnabled === true;
+  const reviewedCount = status.data?.reviewedEntries ?? 0;
+  const knowledgeTotal = status.data?.knowledgeEntries ?? 0;
+  const reviewerNames = (status.data?.reviewers ?? []).join(", ");
   const [messages, setMessages] = useState<Message[]>([]),
     [question, setQuestion] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [consentPending, setConsentPending] = useState(false);
   const bottom = useRef<HTMLDivElement>(null),
     alive = useRef(true);
+  // Voice: ask aloud, hear the answer. `send` is a hoisted function declaration, so the
+  // recognised text can be handed to it from here.
+  const consent = useVoiceConsent();
+  const voiceOut = useVoiceOutput(lang);
+  const voiceIn = useVoiceInput(lang, (text) => void send(text, true));
+  function pressMic() {
+    if (!consent.granted) {
+      setConsentPending(true);
+      return;
+    }
+    voiceOut.stop(); // never listen to our own voice
+    voiceIn.start();
+  }
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -682,16 +704,18 @@ export function Advisor() {
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "instant", block: "nearest" });
   }, [messages, busy]);
-  async function send(q: string) {
+  async function send(q: string, byVoice = false) {
     if (!q.trim() || busy) return;
     const id = Date.now();
+    voiceOut.stop(); // a new question silences the previous answer
     setQuestion("");
     setBusy(true);
-    setMessages((m) => [...m, { id, question: q }]);
+    setMessages((m) => [...m, { id, question: q, byVoice }]);
     try {
       const reply = await askAdvisor(q, { farm, lang });
       if (alive.current) {
         setMessages((m) => m.map((x) => (x.id === id ? { ...x, reply } : x)));
+        if (byVoice) voiceOut.speak(String(id), buildSpokenText(reply, lang));
         logActivity("advisor", {
           en: "Asked the farm advisor a question",
           bn: "কৃষি পরামর্শককে প্রশ্ন করা হয়েছে",
@@ -812,6 +836,19 @@ export function Advisor() {
                         </ul>
                       )}
                       <small>{m.reply.caution}</small>
+                      {m.reply.matched !== false && (
+                        <small className={"review-note" + (m.reply.reviewed ? " reviewed" : "")}>
+                          {m.reply.reviewed && m.reply.reviewedBy?.length
+                            ? t(
+                                `Reviewed by ${m.reply.reviewedBy.join(", ")}.`,
+                                `যাচাই করেছেন: ${m.reply.reviewedBy.join(", ")}।`,
+                              )
+                            : t(
+                                "Not yet reviewed by an agronomist.",
+                                "এখনও কৃষিবিদ দ্বারা যাচাই করা হয়নি।",
+                              )}
+                        </small>
+                      )}
                       {aiOn &&
                         m.reply.mode === "kb" &&
                         ["no_credits", "rate_limited", "budget_exhausted", "timeout", "unreachable"].includes(
@@ -837,6 +874,15 @@ export function Advisor() {
                           </ul>
                         </details>
                       )}
+                      <ListenButton
+
+                        id={String(m.id)}
+
+                        text={buildSpokenText(m.reply, lang)}
+
+                        voice={voiceOut}
+
+                      />
                       <div className="followups">
                         {m.reply.followUps.map((q) => (
                           <button
@@ -894,20 +940,46 @@ export function Advisor() {
             </label>
             <input
               id="question"
-              value={question}
+              value={voiceIn.listening ? voiceIn.interim : question}
+              readOnly={voiceIn.listening}
               onChange={(e) => setQuestion(e.target.value)}
               maxLength={700}
-              placeholder={t("Ask a farming question…", "কৃষি সম্পর্কে প্রশ্ন করুন…")}
+              placeholder={
+                voiceIn.listening
+                  ? t("Listening…", "শুনছি…")
+                  : t("Ask a farming question…", "কৃষি সম্পর্কে প্রশ্ন করুন…")
+              }
             />
+            <MicButton voice={voiceIn} disabled={busy} onPress={pressMic} />
             <button
               className="btn primary"
               type="submit"
-              disabled={busy || !question.trim()}
+              disabled={busy || voiceIn.listening || !question.trim()}
               aria-label={t("Send question", "প্রশ্ন পাঠান")}
             >
               <Send size={20} />
             </button>
           </form>
+          <VoiceNote
+            voice={voiceIn}
+            consentPending={consentPending}
+            readsAloud={voiceOut.status === "ready"}
+            onAccept={() => {
+              consent.grant();
+              setConsentPending(false);
+              voiceOut.stop();
+              voiceIn.start();
+            }}
+            onDecline={() => setConsentPending(false)}
+          />
+          {voiceOut.error && (
+            <p className="voice-note error-text" role="alert">
+              {t(voiceOut.error.en, voiceOut.error.bn)}{" "}
+              <button type="button" className="text-button" onClick={voiceOut.clearError}>
+                {t("Dismiss", "বন্ধ করুন")}
+              </button>
+            </p>
+          )}
           <p className="chat-caution">
             {t(
               "General information, not validated advice. Confirm with a local agriculture officer.",
@@ -946,13 +1018,25 @@ export function Advisor() {
             <p>
               {aiOn
                 ? t(
-                    "A model writes each answer, but only from passages in a small hand-written knowledge base, which are listed under every answer. That knowledge base has not been reviewed by an agronomist. For authoritative information, visit:",
-                    "একটি মডেল উত্তর লেখে, তবে শুধু ছোট একটি হাতে-লেখা তথ্যভান্ডারের অংশ থেকে, যা প্রতিটি উত্তরের নিচে দেখানো হয়। তথ্যভান্ডারটি কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
+                    "A model writes each answer, but only from passages in a small hand-written knowledge base, which are listed under every answer.",
+                    "একটি মডেল উত্তর লেখে, তবে শুধু ছোট একটি হাতে-লেখা তথ্যভান্ডারের অংশ থেকে, যা প্রতিটি উত্তরের নিচে দেখানো হয়।",
                   )
                 : t(
-                    "Answers come from a small hand-written knowledge base (relevance matching, not an AI chatbot) and have not been reviewed by an agronomist. For authoritative information, visit:",
-                    "উত্তরগুলো ছোট একটি হাতে-লেখা তথ্যভান্ডার থেকে আসে (প্রাসঙ্গিকতা মেলানো, AI চ্যাটবট নয়) এবং কৃষিবিদ দ্বারা যাচাই করা নয়। নির্ভরযোগ্য তথ্যের জন্য দেখুন:",
-                  )}
+                    "Answers come from a small hand-written knowledge base (relevance matching, not an AI chatbot).",
+                    "উত্তরগুলো ছোট একটি হাতে-লেখা তথ্যভান্ডার থেকে আসে (প্রাসঙ্গিকতা মেলানো, AI চ্যাটবট নয়)।",
+                  )}{" "}
+              {reviewedCount === 0
+                ? t(
+                    "It has not been reviewed by an agronomist.",
+                    "তথ্যভান্ডারটি কৃষিবিদ দ্বারা যাচাই করা নয়।",
+                  )
+                : reviewedCount >= knowledgeTotal
+                  ? t(`Reviewed by ${reviewerNames}.`, `${reviewerNames} যাচাই করেছেন।`)
+                  : t(
+                      `${reviewedCount} of ${knowledgeTotal} topics have been reviewed by ${reviewerNames}; the rest have not.`,
+                      `${knowledgeTotal}টির মধ্যে ${reviewedCount}টি বিষয় ${reviewerNames} যাচাই করেছেন; বাকিগুলো যাচাই করা হয়নি।`,
+                    )}{" "}
+              {t("For authoritative information, visit:", "নির্ভরযোগ্য তথ্যের জন্য দেখুন:")}
             </p>
             <a href="https://dae.gov.bd" target="_blank" rel="noreferrer">
               Department of Agricultural Extension <ArrowUpRight size={15} />

@@ -13,6 +13,7 @@ from app.config import settings
 from app.database import SessionLocal, init_db, seed_initial_data
 from app.frontend import mount_frontend
 from app.routers import (
+    activity,
     advisory,
     auth,
     crop_scans,
@@ -84,6 +85,11 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        # Voice questions need the microphone, for this site only. Nothing here uses the camera API,
+        # location or payments, so those are switched off outright.
+        response.headers.setdefault(
+            "Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=()"
+        )
         return response
 
     # NOTE: uploaded photos are deliberately NOT served statically. They belong to farmers and are
@@ -117,6 +123,7 @@ def create_app(frontend_dist: Optional[Path] = None) -> FastAPI:
     # Register all API v1 routers
     prefix = settings.API_V1_PREFIX
     app.include_router(auth.router, prefix=prefix)
+    app.include_router(activity.router, prefix=prefix)
     app.include_router(users.router, prefix=prefix)
     app.include_router(farms.router, prefix=prefix)
     app.include_router(crop_scans.router, prefix=prefix)

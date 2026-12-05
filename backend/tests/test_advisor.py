@@ -309,3 +309,57 @@ def test_advisor_is_rate_limited(client, monkeypatch):
     for _ in range(20):
         assert client.post(f"{API}/advisor/ask", json={"query": "water"}).status_code == 200
     assert client.post(f"{API}/advisor/ask", json={"query": "water"}).status_code == 429
+
+
+# ------------------------------------------------------------------ spoken-style Bangla questions
+# How a farmer might SAY a question (colloquial words, spoken inflections, alternate spellings),
+# not how the knowledge base is written. Voice input produces exactly this kind of text.
+# These phrases were written by us, not collected from farmers; a native speaker should extend them.
+SPOKEN_BANGLA = [
+    ("ধানের জমিতে কত দিন পর পর পানি দিব?", "rice", {"water_awd"}),
+    ("সেচ কম দিয়ে কীভাবে ধান চাষ করা যায়", "rice", {"water_awd"}),
+    ("জমিতে পানি জমে গেছে কী করব", "rice", {"water_awd", "weather", "water_general"}),
+    ("আলুতে কখন পানি দিতে হয়", "potato", {"water_general"}),
+    ("জমিতে জল কতটা রাখতে হবে", "rice", {"water_awd", "water_general"}),
+    ("ইউরিয়া সার কখন দিব", "rice", {"fertilizer_management"}),
+    ("ইউরিয়া সার কখন দেব", "rice", {"fertilizer_management"}),
+    ("জমিতে কী সার দিতে হবে", "rice", {"fertilizer_management", "fertilizer_general"}),
+    ("টিএসপি আর পটাশ কত দিন পর দেব", "rice", {"fertilizer_management"}),
+    ("গোবর সার দেওয়া ভালো কি", "potato", {"fertilizer_general"}),
+    ("ধানে পোকা লেগেছে কী করব", "rice", {"pest_bph", "pest_general"}),
+    ("কারেন্ট পোকা মারব কীভাবে", "rice", {"pest_bph"}),
+    ("কারেন্ট পোকা মারব কিভাবে", "rice", {"pest_bph"}),
+    ("মাজরা পোকার আক্রমণ হয়েছে", "rice", {"pest_bph", "pest_general"}),
+    ("টমেটোতে পোকা ধরেছে", "tomato", {"pest_general"}),
+    ("ধানের পাতায় দাগ পড়েছে", "rice", {"disease"}),
+    ("টমেটো গাছের পাতা হলুদ হয়ে যাচ্ছে", "tomato", {"disease"}),
+    ("গাছ ঝলসে যাচ্ছে কেন", "rice", {"disease"}),
+    ("পাতা পচে যাচ্ছে", "potato", {"disease"}),
+    ("গাছে অসুখ লেগেছে", "tomato", {"disease"}),
+    ("আজ বৃষ্টি হবে কি", "rice", {"weather"}),
+    ("ঝড়ের আগে কী করা উচিত", "rice", {"weather"}),
+    ("বন্যা আসলে ফসল কীভাবে বাঁচাব", "rice", {"weather"}),
+    ("খুব গরম পড়লে কী করব", "rice", {"weather"}),
+    ("ধান কখন কাটব", "rice", {"harvest"}),
+    ("ধান কবে কাটা যাবে", "rice", {"harvest"}),
+    ("ফসল কাটার পর কীভাবে রাখব", "rice", {"harvest"}),
+    ("ধান শুকিয়ে গুদামে রাখব কীভাবে", "rice", {"harvest"}),
+    ("মাটি পরীক্ষা কীভাবে করব", "rice", {"soil"}),
+    ("মাটির অম্লতা কমাব কীভাবে", "rice", {"soil"}),
+    ("লবণাক্ত মাটিতে চাষ করা যাবে কি", "rice", {"soil"}),
+    ("আমার জমির মাটি কেমন", "potato", {"soil"}),
+    # must NOT be answered
+    ("ডলারের দাম আজ কত", "rice", None),
+    ("আজকের খেলার স্কোর কত", "rice", None),
+    ("আমাকে একটা গান শোনাও", "rice", None),
+]
+
+
+@pytest.mark.parametrize("question,crop,acceptable", SPOKEN_BANGLA)
+def test_spoken_style_bangla_questions_find_a_sensible_entry(question, crop, acceptable):
+    hits = load_knowledge_base().search(question, crop=crop)
+    top = hits[0].entry["id"] if hits else None
+    if acceptable is None:
+        assert top is None, f"out-of-scope question should be declined, but matched {top}"
+    else:
+        assert top in acceptable, f"{question!r} matched {top}, expected one of {sorted(acceptable)}"
